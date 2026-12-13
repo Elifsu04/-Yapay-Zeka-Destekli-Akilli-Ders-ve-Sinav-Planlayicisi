@@ -1,9 +1,9 @@
-# YKS Deneme Analiz
+# # Yapay Zekâ Destekli Akıllı Ders ve Sınav Planlayıcısı
 
 YKS'ye (TYT/AYT) hazırlanan öğrenciler için deneme sonuçlarını kaydeden, analiz eden ve
 yapay zekâ destekli çalışma önerisi üreten bir masaüstü uygulaması.
 
-Nesne Tabanlı Programlama dersi dönem projesi — [Ad Soyad], [Okul No]
+Nesne Tabanlı Programlama dersi dönem projesi — Elif su KANSU , 250541004
 
 ## Özellikler
 - TYT ve AYT (Sayısal / Eşit Ağırlık / Sözel) deneme girişi, YKS kuralıyla net hesabı (4 yanlış 1 doğruyu götürür)
