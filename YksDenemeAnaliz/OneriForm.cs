@@ -3,10 +3,14 @@ using System.Collections.Generic;
 using System.Data;
 using System.Data.SQLite;
 using System.Linq;
+using System.Text;
 using System.Windows.Forms;
 using DevExpress.XtraEditors;
 using DevExpress.XtraGrid;
 using DevExpress.XtraGrid.Views.Grid;
+using YksDenemeAnaliz.AI;
+using YksDenemeAnaliz.Data;
+using YksDenemeAnaliz.Models;
 
 namespace YksDenemeAnaliz
 {
@@ -17,6 +21,15 @@ namespace YksDenemeAnaliz
         private LabelControl lblBilgi;
         private GridControl grid;
         private GridView view;
+        private MemoEdit memo;
+
+        private readonly IDenemeRepository repo = new SqliteDenemeRepository(Veritabani.BaglantiMetni);
+
+        // Çok biçimlilik: hepsi IOneriMotoru, form hangisinin ne yaptığını bilmiyor
+        private readonly List<IOneriMotoru> motorlar = new List<IOneriMotoru>
+        {
+            new KuralTabanliOneri()
+        };
 
         // Bir dersin denemelerdeki sonuçları
         private class DersVerisi
@@ -32,7 +45,7 @@ namespace YksDenemeAnaliz
         {
             Text = "Akıllı Öneriler";
             Width = 1050;
-            Height = 600;
+            Height = 750;
             StartPosition = FormStartPosition.CenterParent;
 
             var panel = new PanelControl { Dock = DockStyle.Top, Height = 80 };
@@ -43,12 +56,17 @@ namespace YksDenemeAnaliz
 
             panel.Controls.Add(new LabelControl { Text = "Haftalık çalışma saati:", Location = new System.Drawing.Point(160, 15) });
             spnSaat = new SpinEdit { Location = new System.Drawing.Point(300, 12), Width = 70 };
-            spnSaat.Properties.MinValue = 1; spnSaat.Properties.MaxValue = 100;
+            spnSaat.Properties.MinValue = 1;
+            spnSaat.Properties.MaxValue = 100;
             spnSaat.Value = 20;
 
             lblBilgi = new LabelControl { Location = new System.Drawing.Point(10, 50) };
             lblBilgi.Appearance.Font = new System.Drawing.Font("Segoe UI", 10, System.Drawing.FontStyle.Bold);
             panel.Controls.AddRange(new Control[] { cmbSinav, spnSaat, lblBilgi });
+
+            memo = new MemoEdit { Dock = DockStyle.Bottom, Height = 190 };
+            memo.Properties.ReadOnly = true;
+            memo.Properties.ScrollBars = ScrollBars.Vertical;
 
             grid = new GridControl { Dock = DockStyle.Fill };
             view = new GridView();
@@ -59,8 +77,10 @@ namespace YksDenemeAnaliz
             view.OptionsView.ColumnAutoWidth = true;
 
             Controls.Add(grid);
+            Controls.Add(memo);
             Controls.Add(panel);
             panel.BringToFront();
+            memo.BringToFront();
             grid.BringToFront();
 
             cmbSinav.SelectedIndexChanged += (s, e) => OnerileriHesapla();
@@ -85,8 +105,8 @@ namespace YksDenemeAnaliz
             {
                 baglanti.Open();
 
-                // Önce alanın tüm dersleri (henüz deneme girilmeyenler de listede çıksın)
-                using (var k = new SQLiteCommand("SELECT Id, Ad, SoruSayisi FROM Dersler WHERE SinavTuru=@s AND Alan=@a ORDER BY Id", baglanti))
+                using (var k = new SQLiteCommand(
+                    "SELECT Id, Ad, SoruSayisi FROM Dersler WHERE SinavTuru=@s AND Alan=@a ORDER BY Id", baglanti))
                 {
                     k.Parameters.AddWithValue("@s", sinav);
                     k.Parameters.AddWithValue("@a", alan);
@@ -95,7 +115,6 @@ namespace YksDenemeAnaliz
                             dersler[o.GetInt32(0)] = new DersVerisi { Ad = o.GetString(1), SoruSayisi = o.GetInt32(2) };
                 }
 
-                // Sonra bu derslerin deneme sonuçları, eskiden yeniye
                 string sql = "SELECT r.DersId, r.Dogru, r.Yanlis, r.Net FROM DenemeSonuclari r " +
                              "JOIN Denemeler n ON n.Id = r.DenemeId " +
                              "WHERE n.SinavTuru=@s ORDER BY r.DenemeId";
@@ -138,21 +157,19 @@ namespace YksDenemeAnaliz
                 {
                     satirlar.Add(new object[] { d.Ad, 0.0, Math.Round(hedefDers, 2), Math.Round(hedefDers, 2),
                         "Veri yok", "Bu dersten henüz deneme girilmedi.", 0.0 });
-                    agirliklar[d.Ad] = hedefDers; // veri yoksa hedef kadar ağırlık
+                    agirliklar[d.Ad] = hedefDers;
                     continue;
                 }
 
                 var son = d.Netler.Skip(Math.Max(0, d.Netler.Count - 3)).ToList();
                 double ort = son.Average();
-                double fark = hedefDers - ort; // pozitif = hedefin altında
+                double fark = hedefDers - ort;
 
-                // Trend: son 3 denemenin ilki ile sonu
                 double trend = son.Count >= 2 ? son.Last() - son.First() : 0;
                 bool geriliyor = trend < -0.5;
 
-                // Dikkat hatası: yanlış / (doğru + yanlış)
-                var sonD = d.Dogrular.Skip(Math.Max(0, d.Dogrular.Count - 3)).Sum();
-                var sonY = d.Yanlislar.Skip(Math.Max(0, d.Yanlislar.Count - 3)).Sum();
+                int sonD = d.Dogrular.Skip(Math.Max(0, d.Dogrular.Count - 3)).Sum();
+                int sonY = d.Yanlislar.Skip(Math.Max(0, d.Yanlislar.Count - 3)).Sum();
                 double yanlisOrani = (sonD + sonY) > 0 ? (double)sonY / (sonD + sonY) : 0;
                 bool dikkat = yanlisOrani > 0.30 && sonY >= 3;
 
@@ -162,13 +179,14 @@ namespace YksDenemeAnaliz
                 else { durum = "Öncelikli"; oneri = "Konu eksiğini kapat, ardından soru çözümüne ağırlık ver."; }
 
                 if (geriliyor) { durum += " / Gerileyen"; oneri += " Netin düşüyor, son denemedeki yanlışlarını incele."; }
-                if (dikkat) oneri += " Yanlış oranın %" + (yanlisOrani * 100).ToString("0") + ": bilgi değil dikkat hatası olabilir, emin olmadığın soruyu boş bırak.";
+                if (dikkat) oneri += " Yanlış oranın %" + (yanlisOrani * 100).ToString("0") +
+                                     ": bilgi değil dikkat hatası olabilir, emin olmadığın soruyu boş bırak.";
 
-                // Saat ağırlığı: hedefin altında kalan fark + gerileme için ekstra
                 double agirlik = Math.Max(fark, 0.2) * (geriliyor ? 1.5 : 1.0);
                 agirliklar[d.Ad] = agirlik;
 
-                satirlar.Add(new object[] { d.Ad, Math.Round(ort, 2), Math.Round(hedefDers, 2), Math.Round(fark, 2), durum, oneri, 0.0 });
+                satirlar.Add(new object[] { d.Ad, Math.Round(ort, 2), Math.Round(hedefDers, 2),
+                    Math.Round(fark, 2), durum, oneri, 0.0 });
             }
 
             // 3) Haftalık saati ağırlığa göre dağıt
@@ -181,15 +199,37 @@ namespace YksDenemeAnaliz
                 tablo.Rows.Add(s);
             }
 
-            // En çok çalışılacak ders en üstte
             var gorunum = tablo.DefaultView;
             gorunum.Sort = "[Haftalık Saat] DESC";
             grid.DataSource = gorunum;
             view.BestFitColumns();
-            view.Columns["Öneri"].Width = 450;
             view.Columns["Ders"].Width = 110;
             view.Columns["Durum"].Width = 130;
             view.Columns["Haftalık Saat"].Width = 90;
+            view.Columns["Öneri"].Width = 450;
+
+            YorumlariGoster(sinav, hedefToplam);
+        }
+
+        private void YorumlariGoster(string sinav, double hedef)
+        {
+            try
+            {
+                // Listele() yeniden eskiye döner, motorlar eskiden yeniye bekliyor
+                var denemeler = repo.Listele().Where(d => d.Tur == sinav).Reverse().ToList();
+                var sb = new StringBuilder();
+                foreach (var m in motorlar)
+                {
+                    sb.AppendLine("[" + m.Ad + "]");
+                    sb.AppendLine(m.Yorumla(denemeler, hedef));
+                    sb.AppendLine();
+                }
+                memo.Text = sb.ToString();
+            }
+            catch (Exception ex)
+            {
+                memo.Text = "Yorum üretilemedi: " + ex.Message;
+            }
         }
     }
 }
