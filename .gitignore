@@ -361,3 +361,9 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+# Yerel veritabanı (kişisel deneme verileri repoya girmesin)
+*.db
+*.db-journal
+
+# Gizli bilgiler
+*.secret
