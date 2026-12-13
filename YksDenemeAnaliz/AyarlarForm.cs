@@ -1,0 +1,78 @@
+﻿using System;
+using System.Windows.Forms;
+using DevExpress.XtraEditors;
+
+namespace YksDenemeAnaliz
+{
+    public class AyarlarForm : XtraForm
+    {
+        private ComboBoxEdit cmbAlan;
+        private SpinEdit spnTYT, spnAYT;
+        private DateEdit dtSinav;
+        private LabelControl lblKalan;
+        private SimpleButton btnKaydet;
+
+        public AyarlarForm()
+        {
+            Text = "Ayarlar";
+            Width = 380;
+            Height = 270;
+            StartPosition = FormStartPosition.CenterParent;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = false;
+
+            Controls.Add(new LabelControl { Text = "Alan:", Location = new System.Drawing.Point(20, 25) });
+            cmbAlan = new ComboBoxEdit { Location = new System.Drawing.Point(150, 22), Width = 190 };
+            cmbAlan.Properties.Items.AddRange(new object[] { "Sayısal", "Eşit Ağırlık", "Sözel" });
+            cmbAlan.Properties.TextEditStyle = DevExpress.XtraEditors.Controls.TextEditStyles.DisableTextEditor;
+
+            Controls.Add(new LabelControl { Text = "Hedef TYT neti:", Location = new System.Drawing.Point(20, 65) });
+            spnTYT = new SpinEdit { Location = new System.Drawing.Point(150, 62), Width = 190 };
+            spnTYT.Properties.MinValue = 0; spnTYT.Properties.MaxValue = 120;
+
+            Controls.Add(new LabelControl { Text = "Hedef AYT neti:", Location = new System.Drawing.Point(20, 105) });
+            spnAYT = new SpinEdit { Location = new System.Drawing.Point(150, 102), Width = 190 };
+            spnAYT.Properties.MinValue = 0; spnAYT.Properties.MaxValue = 80;
+
+            Controls.Add(new LabelControl { Text = "YKS tarihi:", Location = new System.Drawing.Point(20, 145) });
+            dtSinav = new DateEdit { Location = new System.Drawing.Point(150, 142), Width = 190 };
+
+            lblKalan = new LabelControl { Location = new System.Drawing.Point(20, 180) };
+            lblKalan.Appearance.Font = new System.Drawing.Font("Segoe UI", 10, System.Drawing.FontStyle.Bold);
+
+            btnKaydet = new SimpleButton { Text = "Kaydet", Location = new System.Drawing.Point(260, 195), Width = 80 };
+
+            Controls.AddRange(new Control[] { cmbAlan, spnTYT, spnAYT, dtSinav, lblKalan, btnKaydet });
+
+            var a = Veritabani.AyarOku();
+            cmbAlan.Text = a.Alan;
+            spnTYT.Value = (decimal)a.HedefTYT;
+            spnAYT.Value = (decimal)a.HedefAYT;
+            dtSinav.DateTime = a.SinavTarihi;
+            KalanGunGuncelle();
+
+            dtSinav.EditValueChanged += (s, e) => KalanGunGuncelle();
+            btnKaydet.Click += BtnKaydet_Click;
+        }
+
+        private void KalanGunGuncelle()
+        {
+            int gun = (int)Math.Ceiling((dtSinav.DateTime.Date - DateTime.Today).TotalDays);
+            lblKalan.Text = gun >= 0 ? "YKS'ye " + gun + " gün kaldı" : "Sınav tarihi geçmiş";
+        }
+
+        private void BtnKaydet_Click(object sender, EventArgs e)
+        {
+            Veritabani.AyarKaydet(new Veritabani.AyarBilgisi
+            {
+                Alan = cmbAlan.Text,
+                HedefTYT = (double)spnTYT.Value,
+                HedefAYT = (double)spnAYT.Value,
+                SinavTarihi = dtSinav.DateTime.Date
+            });
+            XtraMessageBox.Show("Ayarlar kaydedildi.");
+            DialogResult = DialogResult.OK;
+        }
+    }
+}

@@ -1,0 +1,25 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 18
+VisualStudioVersion = 18.10.12224.181
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "YksDenemeAnaliz", "YksDenemeAnaliz\YksDenemeAnaliz.csproj", "{A22CA2A8-426A-42B7-B959-F86A948106BB}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{A22CA2A8-426A-42B7-B959-F86A948106BB}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A22CA2A8-426A-42B7-B959-F86A948106BB}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A22CA2A8-426A-42B7-B959-F86A948106BB}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A22CA2A8-426A-42B7-B959-F86A948106BB}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = {2C039C21-617D-404F-B413-227B5D14A28F}
+	EndGlobalSection
+EndGlobal
