@@ -4,9 +4,13 @@ using DevExpress.XtraExport.Helpers;
 using DevExpress.XtraGrid;
 using DevExpress.XtraGrid.Views.Grid;
 using System;
+using System.Collections.Generic;
 using System.Data;
 using System.Data.SQLite;
+using System.Linq;
 using System.Windows.Forms;
+using YksDenemeAnaliz.Data;
+using YksDenemeAnaliz.Models;
 
 namespace YksDenemeAnaliz
 {
@@ -20,6 +24,8 @@ namespace YksDenemeAnaliz
         private GridControl gridDenemeler;
         private GridView gridView;
         private DataTable tablo;
+        private readonly IDenemeRepository repo = new SqliteDenemeRepository(Veritabani.BaglantiMetni);
+        private List<Ders> mevcutDersler;
         private LabelControl lblToplam;
         private SimpleButton btnGecmis;
         private SimpleButton btnGrafik;
@@ -146,24 +152,9 @@ namespace YksDenemeAnaliz
             tablo.Columns["Doğru"].AllowDBNull = false;
             tablo.Columns["Yanlış"].AllowDBNull = false;
 
-            using (var baglanti = new SQLiteConnection(Veritabani.BaglantiMetni))
-            {
-                baglanti.Open();
-                string sql = "SELECT Id, Ad, SoruSayisi FROM Dersler WHERE SinavTuru=@s AND Alan=@a ORDER BY Id";
-                using (var komut = new SQLiteCommand(sql, baglanti))
-                {
-                    komut.Parameters.AddWithValue("@s", sinav);
-                    komut.Parameters.AddWithValue("@a", alan);
-                    using (var okuyucu = komut.ExecuteReader())
-                    {
-                        while (okuyucu.Read())
-                        {
-                            int soru = okuyucu.GetInt32(2);
-                            tablo.Rows.Add(okuyucu.GetInt32(0), okuyucu.GetString(1), soru, 0, 0, 0, 0.0);
-                        }
-                    }
-                }
-            }
+            mevcutDersler = repo.DersleriGetir(sinav, alan);
+            foreach (var d in mevcutDersler)
+                tablo.Rows.Add(d.Id, d.Ad, d.SoruSayisi, 0, 0, 0, 0.0);
 
             gridDenemeler.DataSource = tablo;
             gridView.Columns["DersId"].Visible = false;
@@ -208,47 +199,41 @@ namespace YksDenemeAnaliz
         private void BtnKaydet_Click(object sender, EventArgs e)
         {
             if (tablo == null || tablo.Rows.Count == 0) return;
+            gridView.CloseEditor();
 
-            double toplamNet = 0;
-            foreach (DataRow r in tablo.Rows) toplamNet += Convert.ToDouble(r["Net"]);
-
-            using (var baglanti = new SQLiteConnection(Veritabani.BaglantiMetni))
+            try
             {
-                baglanti.Open();
-                using (var islem = baglanti.BeginTransaction())
+                Deneme deneme;
+                if (cmbSinav.Text == "TYT") deneme = new TytDeneme();
+                else deneme = new AytDeneme { Alan = cmbAlan.Text };
+
+                deneme.Ad = txtDenemeAdi.Text.Trim();
+                deneme.Tarih = DateTime.Today;
+
+                foreach (DataRow r in tablo.Rows)
                 {
-                    long denemeId;
-                    string sql1 = "INSERT INTO Denemeler (Tarih, SinavTuru, DenemeAdi, ToplamNet) VALUES (@t,@s,@ad,@n); SELECT last_insert_rowid();";
-                    using (var k1 = new SQLiteCommand(sql1, baglanti, islem))
-                    {
-                        k1.Parameters.AddWithValue("@t", DateTime.Now.ToString("yyyy-MM-dd"));
-                        k1.Parameters.AddWithValue("@s", cmbSinav.Text);
-                        k1.Parameters.AddWithValue("@ad", txtDenemeAdi.Text);
-                        k1.Parameters.AddWithValue("@n", toplamNet);
-                        denemeId = (long)k1.ExecuteScalar();
-                    }
-
-                    foreach (DataRow r in tablo.Rows)
-                    {
-                        string sql2 = "INSERT INTO DenemeSonuclari (DenemeId, DersId, Dogru, Yanlis, Bos, Net) VALUES (@d,@ders,@do,@ya,@bo,@ne)";
-                        using (var k2 = new SQLiteCommand(sql2, baglanti, islem))
-                        {
-                            k2.Parameters.AddWithValue("@d", denemeId);
-                            k2.Parameters.AddWithValue("@ders", r["DersId"]);
-                            k2.Parameters.AddWithValue("@do", r["Doğru"]);
-                            k2.Parameters.AddWithValue("@ya", r["Yanlış"]);
-                            k2.Parameters.AddWithValue("@bo", Convert.ToInt32(r["Soru"]) - Convert.ToInt32(r["Doğru"]) - Convert.ToInt32(r["Yanlış"]));
-                            k2.Parameters.AddWithValue("@ne", r["Net"]);
-                            k2.ExecuteNonQuery();
-                        }
-                    }
-                    islem.Commit();
+                    int dersId = Convert.ToInt32(r["DersId"]);
+                    Ders ders = mevcutDersler.First(x => x.Id == dersId);
+                    var sonuc = new DersSonucu(ders);
+                    sonuc.Dogru = Convert.ToInt32(r["Doğru"]);
+                    sonuc.Yanlis = Convert.ToInt32(r["Yanlış"]);
+                    deneme.Sonuclar.Add(sonuc);
                 }
-            }
 
-            XtraMessageBox.Show("Deneme kaydedildi. Toplam net: " + toplamNet.ToString("0.00"));
-            txtDenemeAdi.Text = "";
-            DersleriYukle();
+                repo.Ekle(deneme);
+
+                XtraMessageBox.Show("Deneme kaydedildi. Toplam net: " + deneme.ToplamNet.ToString("0.00"));
+                txtDenemeAdi.Text = "";
+                DersleriYukle();
+            }
+            catch (ArgumentException ex)
+            {
+                XtraMessageBox.Show(ex.Message, "Geçersiz giriş");
+            }
+            catch (System.Data.SQLite.SQLiteException ex)
+            {
+                XtraMessageBox.Show("Veritabanı hatası: " + ex.Message, "Hata");
+            }
         }
     }
 }
