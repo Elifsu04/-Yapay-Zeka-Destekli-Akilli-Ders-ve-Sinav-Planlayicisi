@@ -1,14 +1,19 @@
 ﻿using System;
-using System.Data;
+using System.Collections.Generic;
 using System.Data.SQLite;
+using System.Linq;
 using System.Windows.Forms;
 using DevExpress.XtraCharts;
 using DevExpress.XtraEditors;
+using YksDenemeAnaliz.Data;
+using YksDenemeAnaliz.Models;
 
 namespace YksDenemeAnaliz
 {
     public class GrafikForm : XtraForm
     {
+        private readonly IDenemeRepository repo = new SqliteDenemeRepository(Veritabani.BaglantiMetni);
+
         private ComboBoxEdit cmbSinav;
         private ChartControl chartNet;   // üstte: denemeler arası toplam net
         private ChartControl chartDers;  // altta: ders bazlı ortalama net
@@ -41,38 +46,51 @@ namespace YksDenemeAnaliz
             cmbSinav.SelectedIndex = 0;
         }
 
-        private DataTable Sorgula(string sql, string sinav)
-        {
-            var dt = new DataTable();
-            using (var baglanti = new SQLiteConnection(Veritabani.BaglantiMetni))
-            {
-                baglanti.Open();
-                using (var komut = new SQLiteCommand(sql, baglanti))
-                {
-                    komut.Parameters.AddWithValue("@s", sinav);
-                    using (var okuyucu = komut.ExecuteReader()) dt.Load(okuyucu);
-                }
-            }
-            return dt;
-        }
-
         private void GrafikleriCiz()
         {
             string sinav = cmbSinav.Text;
 
-            // 1) Çizgi grafik: her denemenin toplam neti
-            var denemeler = Sorgula(
-                "SELECT Id, Tarih, DenemeAdi, ToplamNet FROM Denemeler WHERE SinavTuru=@s ORDER BY Id", sinav);
+            // Veri katmanından modeller gelir; repository eskiden yeniye değil yeniden eskiye döner
+            List<Deneme> denemeler;
+            try
+            {
+                denemeler = repo.Listele().Where(d => d.Tur == sinav).Reverse().ToList();
+            }
+            catch (SQLiteException ex)
+            {
+                XtraMessageBox.Show("Veritabanı hatası: " + ex.Message, "Hata");
+                return;
+            }
+            catch (ArgumentException ex)
+            {
+                XtraMessageBox.Show(ex.Message, "Geçersiz veri");
+                return;
+            }
 
+            NetGelisiminiCiz(sinav, denemeler);
+            DersOrtalamalariniCiz(sinav, denemeler);
+        }
+
+        private void NetGelisiminiCiz(string sinav, List<Deneme> denemeler)
+        {
             chartNet.Series.Clear();
             chartNet.Titles.Clear();
             chartNet.Titles.Add(new ChartTitle { Text = sinav + " Toplam Net Gelişimi" });
 
             var cizgi = new Series("Toplam Net", ViewType.Line);
             cizgi.ArgumentScaleType = ScaleType.Qualitative;
-           
+
+            int sira = 1;
+            foreach (var d in denemeler)
+            {
+                string etiket = string.IsNullOrWhiteSpace(d.Ad) ? sira + ". Deneme" : sira + ". " + d.Ad;
+                cizgi.Points.Add(new SeriesPoint(etiket, d.ToplamNet));
+                sira++;
+            }
             cizgi.LabelsVisibility = DevExpress.Utils.DefaultBoolean.True;
             chartNet.Series.Add(cizgi);
+
+            // Hedef çizgisi (Diagram, seri eklendikten sonra oluşur)
             var ayar = Veritabani.AyarOku();
             double hedef = sinav == "TYT" ? ayar.HedefTYT : ayar.HedefAYT;
 
@@ -86,33 +104,27 @@ namespace YksDenemeAnaliz
                 hedefCizgisi.Title.Alignment = ConstantLineTitleAlignment.Far;
                 diyagram.AxisY.ConstantLines.Add(hedefCizgisi);
             }
-            int sira = 1;
-            foreach (DataRow r in denemeler.Rows)
-            {
-                string ad = r["DenemeAdi"].ToString();
-                string etiket = string.IsNullOrWhiteSpace(ad) ? sira + ". Deneme" : sira + ". " + ad;
-                cizgi.Points.Add(new SeriesPoint(etiket, Convert.ToDouble(r["ToplamNet"])));
-                sira++;
-            }
 
             chartNet.Legend.Visibility = DevExpress.Utils.DefaultBoolean.False;
+        }
 
-            // 2) Çubuk grafik: derslerin ortalama neti
-            var dersler = Sorgula(
-                "SELECT d.Ad AS Ders, AVG(r.Net) AS Ortalama " +
-                "FROM DenemeSonuclari r " +
-                "JOIN Dersler d ON d.Id = r.DersId " +
-                "JOIN Denemeler n ON n.Id = r.DenemeId " +
-                "WHERE n.SinavTuru=@s GROUP BY d.Ad ORDER BY MIN(d.Id)", sinav);
-
+        private void DersOrtalamalariniCiz(string sinav, List<Deneme> denemeler)
+        {
             chartDers.Series.Clear();
             chartDers.Titles.Clear();
             chartDers.Titles.Add(new ChartTitle { Text = sinav + " Ders Bazlı Ortalama Net" });
 
+            // Aynı adlı dersleri (örn. farklı alanlardaki Matematik) birleştirip ortalama al
+            var ortalamalar = denemeler
+                .SelectMany(d => d.Sonuclar)
+                .GroupBy(s => s.Ders.Ad)
+                .OrderBy(g => g.Min(s => s.Ders.Id))
+                .Select(g => new { Ders = g.Key, Ortalama = g.Average(s => s.Net) });
+
             var cubuk = new Series("Ortalama Net", ViewType.Bar);
             cubuk.ArgumentScaleType = ScaleType.Qualitative;
-            foreach (DataRow r in dersler.Rows)
-            cubuk.Points.Add(new SeriesPoint(r["Ders"].ToString(), Math.Round(Convert.ToDouble(r["Ortalama"]), 2)));
+            foreach (var o in ortalamalar)
+                cubuk.Points.Add(new SeriesPoint(o.Ders, Math.Round(o.Ortalama, 2)));
             cubuk.LabelsVisibility = DevExpress.Utils.DefaultBoolean.True;
             chartDers.Series.Add(cubuk);
             chartDers.Legend.Visibility = DevExpress.Utils.DefaultBoolean.False;
