@@ -130,5 +130,17 @@ namespace YksDenemeAnaliz.Data
         {
             Calistir("DELETE FROM Gorevler WHERE Id=@id", "@id", id);
         }
+        public void CalismaSureGuncelle(int id, int sureDakika)
+        {
+            if (sureDakika < 1 || sureDakika > 720)
+                throw new ArgumentException("Süre 1 ile 720 dakika arasında olmalı.");
+            Calistir("UPDATE CalismaKayitlari SET SureDakika=@s WHERE Id=@id", "@s", sureDakika, "@id", id);
+        }
+
+        public void GorevBaslikGuncelle(int id, string baslik)
+        {
+            var kontrol = new Gorev { Baslik = baslik };   // doğrulama modelin içinde
+            Calistir("UPDATE Gorevler SET Baslik=@b WHERE Id=@id", "@b", kontrol.Baslik, "@id", id);
+        }
     }
 }

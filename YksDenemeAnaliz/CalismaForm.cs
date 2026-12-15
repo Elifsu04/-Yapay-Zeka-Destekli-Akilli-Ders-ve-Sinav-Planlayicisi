@@ -1,25 +1,22 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.Data;
 using System.Data.SQLite;
+using System.Globalization;
 using System.Windows.Forms;
 using DevExpress.XtraEditors;
 using DevExpress.XtraEditors.Repository;
 using DevExpress.XtraGrid;
 using DevExpress.XtraGrid.Views.Grid;
 using DevExpress.XtraTab;
+using YksDenemeAnaliz.Data;
+using YksDenemeAnaliz.Models;
 
 namespace YksDenemeAnaliz
 {
     public class CalismaForm : XtraForm
     {
-        // Combobox'ta görünen ders
-        private class DersItem
-        {
-            public int Id;
-            public string Metin;
-            public override string ToString() { return Metin; }
-        }
+        // Form yalnızca arayüzü bilir, SQL'i bilmez
+        private readonly ICalismaRepository repo = new SqliteCalismaRepository(Veritabani.BaglantiMetni);
 
         private XtraTabControl sekmeler;
 
@@ -37,12 +34,13 @@ namespace YksDenemeAnaliz
         private DateEdit dtSonTarih;
         private GridControl gridG;
         private GridView viewG;
+        private RepositoryItemCheckEdit chk;
         private bool yukleniyor;
 
         public CalismaForm()
         {
             Text = "Çalışma ve Görevler";
-            Width = 950;
+            Width = 1000;
             Height = 650;
             StartPosition = FormStartPosition.CenterParent;
 
@@ -56,64 +54,44 @@ namespace YksDenemeAnaliz
             CalismaSekmesiniKur(sayfaC);
             GorevSekmesiniKur(sayfaG);
 
-            DersleriDoldur(cmbDersC);
-            DersleriDoldur(cmbDersG);
-            CalismalariYukle();
-            GorevleriYukle();
+            Guvenli(() =>
+            {
+                DersleriDoldur(cmbDersC);
+                DersleriDoldur(cmbDersG);
+                CalismalariYukle();
+                GorevleriYukle();
+            });
         }
 
-        // ---------- Ortak yardımcılar ----------
-
-        private DataTable Sorgula(string sql, params object[] ciftler)
+        // Tüm veri işlemleri tek yerden hata yönetimine girer
+        private void Guvenli(Action islem)
         {
-            var dt = new DataTable();
-            using (var baglanti = new SQLiteConnection(Veritabani.BaglantiMetni))
+            try
             {
-                baglanti.Open();
-                using (var komut = new SQLiteCommand(sql, baglanti))
-                {
-                    for (int i = 0; i < ciftler.Length; i += 2)
-                        komut.Parameters.AddWithValue((string)ciftler[i], ciftler[i + 1]);
-                    using (var o = komut.ExecuteReader()) dt.Load(o);
-                }
+                islem();
             }
-            return dt;
-        }
-
-        private void Calistir(string sql, params object[] ciftler)
-        {
-            using (var baglanti = new SQLiteConnection(Veritabani.BaglantiMetni))
+            catch (ArgumentException ex)
             {
-                baglanti.Open();
-                using (var komut = new SQLiteCommand(sql, baglanti))
-                {
-                    for (int i = 0; i < ciftler.Length; i += 2)
-                        komut.Parameters.AddWithValue((string)ciftler[i], ciftler[i + 1]);
-                    komut.ExecuteNonQuery();
-                }
+                XtraMessageBox.Show(ex.Message, "Geçersiz giriş");
+            }
+            catch (SQLiteException ex)
+            {
+                XtraMessageBox.Show("Veritabanı hatası: " + ex.Message, "Hata");
             }
         }
 
-        // Öğrencinin alanına ait dersleri (TYT + kendi AYT alanı) listeler
         private void DersleriDoldur(ComboBoxEdit cmb)
         {
-            var ayar = Veritabani.AyarOku();
-            var dt = Sorgula(
-                "SELECT Id, Ad, SinavTuru, Alan FROM Dersler WHERE SinavTuru='TYT' OR Alan=@a ORDER BY SinavTuru, Id",
-                "@a", ayar.Alan);
+            var dersler = repo.DersleriGetir(Veritabani.AyarOku().Alan);
             cmb.Properties.Items.Clear();
-            foreach (DataRow r in dt.Rows)
-            {
-                string metin = r["Ad"] + " (" + r["SinavTuru"] + ")";
-                cmb.Properties.Items.Add(new DersItem { Id = Convert.ToInt32(r["Id"]), Metin = metin });
-            }
+            foreach (var d in dersler) cmb.Properties.Items.Add(d);   // görünen metin Ders.ToString()
             cmb.Properties.TextEditStyle = DevExpress.XtraEditors.Controls.TextEditStyles.DisableTextEditor;
             if (cmb.Properties.Items.Count > 0) cmb.SelectedIndex = 0;
         }
 
-        private GridView GridOlustur(out GridControl grid, DockStyle dock)
+        private GridView GridOlustur(out GridControl grid)
         {
-            grid = new GridControl { Dock = dock };
+            grid = new GridControl { Dock = DockStyle.Fill };
             var view = new GridView();
             grid.ViewCollection.Add(view);
             grid.MainView = view;
@@ -136,18 +114,20 @@ namespace YksDenemeAnaliz
 
             panel.Controls.Add(new LabelControl { Text = "Süre (dk):", Location = new System.Drawing.Point(410, 15) });
             spnSure = new SpinEdit { Location = new System.Drawing.Point(470, 12), Width = 70 };
-            spnSure.Properties.MinValue = 1; spnSure.Properties.MaxValue = 720;
+            spnSure.Properties.MinValue = 1;
+            spnSure.Properties.MaxValue = 720;
             spnSure.Value = 60;
 
             var btnEkle = new SimpleButton { Text = "Ekle", Location = new System.Drawing.Point(560, 10), Width = 70 };
-            var btnSil = new SimpleButton { Text = "Seçiliyi Sil", Location = new System.Drawing.Point(640, 10), Width = 90 };
+            var btnDegistir = new SimpleButton { Text = "Süreyi Değiştir", Location = new System.Drawing.Point(640, 10), Width = 110 };
+            var btnSil = new SimpleButton { Text = "Seçiliyi Sil", Location = new System.Drawing.Point(760, 10), Width = 90 };
 
             lblHafta = new LabelControl { Location = new System.Drawing.Point(10, 55) };
             lblHafta.Appearance.Font = new System.Drawing.Font("Segoe UI", 10, System.Drawing.FontStyle.Bold);
 
-            panel.Controls.AddRange(new Control[] { cmbDersC, dtTarihC, spnSure, btnEkle, btnSil, lblHafta });
+            panel.Controls.AddRange(new Control[] { cmbDersC, dtTarihC, spnSure, btnEkle, btnDegistir, btnSil, lblHafta });
 
-            viewC = GridOlustur(out gridC, DockStyle.Fill);
+            viewC = GridOlustur(out gridC);
             viewC.OptionsBehavior.Editable = false;
 
             sayfa.Controls.Add(gridC);
@@ -155,39 +135,65 @@ namespace YksDenemeAnaliz
             panel.BringToFront();
             gridC.BringToFront();
 
-            btnEkle.Click += (s, e) =>
+            btnEkle.Click += (s, e) => Guvenli(() =>
             {
-                var ders = cmbDersC.SelectedItem as DersItem;
-                if (ders == null) return;
-                Calistir("INSERT INTO CalismaKayitlari (DersId, Tarih, SureDakika) VALUES (@d,@t,@s)",
-                    "@d", ders.Id, "@t", dtTarihC.DateTime.ToString("yyyy-MM-dd"), "@s", (int)spnSure.Value);
-                CalismalariYukle();
-            };
+                var ders = cmbDersC.SelectedItem as Ders;
+                if (ders == null) throw new ArgumentException("Ders seçilmedi.");
 
-            btnSil.Click += (s, e) =>
+                repo.CalismaEkle(new CalismaKaydi
+                {
+                    Ders = ders,
+                    Tarih = dtTarihC.DateTime.Date,
+                    SureDakika = (int)spnSure.Value    // geçersizse model hata fırlatır
+                });
+                CalismalariYukle();
+            });
+
+            btnDegistir.Click += (s, e) => Guvenli(() =>
+            {
+                var satir = viewC.GetFocusedDataRow();
+                if (satir == null) return;
+
+                string yeni = XtraInputBox.Show("Yeni süre (dakika):", "Süreyi Değiştir", satir["Süre (dk)"].ToString());
+                if (yeni == null) return;   // iptal
+
+                int sure;
+                if (!int.TryParse(yeni, out sure)) throw new ArgumentException("Süre için bir sayı girmelisin.");
+
+                repo.CalismaSureGuncelle(Convert.ToInt32(satir["Id"]), sure);
+                CalismalariYukle();
+            });
+
+            btnSil.Click += (s, e) => Guvenli(() =>
             {
                 var satir = viewC.GetFocusedDataRow();
                 if (satir == null) return;
                 if (XtraMessageBox.Show("Seçili kayıt silinsin mi?", "Onay", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
-                Calistir("DELETE FROM CalismaKayitlari WHERE Id=@id", "@id", Convert.ToInt32(satir["Id"]));
+
+                repo.CalismaSil(Convert.ToInt32(satir["Id"]));
                 CalismalariYukle();
-            };
+            });
         }
 
         private void CalismalariYukle()
         {
-            gridC.DataSource = Sorgula(
-                "SELECT c.Id, c.Tarih, d.Ad AS Ders, d.SinavTuru AS Sınav, c.SureDakika AS [Süre (dk)] " +
-                "FROM CalismaKayitlari c JOIN Dersler d ON d.Id = c.DersId " +
-                "ORDER BY c.Tarih DESC, c.Id DESC");
+            var dt = new DataTable();
+            dt.Columns.Add("Id", typeof(int));
+            dt.Columns.Add("Tarih", typeof(string));
+            dt.Columns.Add("Ders", typeof(string));
+            dt.Columns.Add("Sınav", typeof(string));
+            dt.Columns.Add("Süre (dk)", typeof(int));
+
+            foreach (var k in repo.CalismalariListele())
+                dt.Rows.Add(k.Id, k.Tarih.ToString("yyyy-MM-dd"), k.Ders.Ad, k.Ders.SinavTuru, k.SureDakika);
+
+            gridC.DataSource = dt;
             viewC.Columns["Id"].Visible = false;
             viewC.BestFitColumns();
 
             // Bu haftanın toplamı (Pazartesi'den bugüne)
             DateTime pazartesi = DateTime.Today.AddDays(-(((int)DateTime.Today.DayOfWeek + 6) % 7));
-            var t = Sorgula("SELECT IFNULL(SUM(SureDakika),0) AS Toplam FROM CalismaKayitlari WHERE Tarih >= @p",
-                "@p", pazartesi.ToString("yyyy-MM-dd"));
-            int dk = Convert.ToInt32(t.Rows[0]["Toplam"]);
+            int dk = repo.HaftalikToplamDakika(pazartesi);
             lblHafta.Text = "Bu hafta toplam: " + (dk / 60) + " saat " + (dk % 60) + " dk";
         }
 
@@ -207,82 +213,100 @@ namespace YksDenemeAnaliz
             dtSonTarih.DateTime = DateTime.Today.AddDays(7);
 
             var btnEkle = new SimpleButton { Text = "Ekle", Location = new System.Drawing.Point(715, 10), Width = 70 };
-            var btnSil = new SimpleButton { Text = "Seçiliyi Sil", Location = new System.Drawing.Point(795, 10), Width = 90 };
+            var btnDuzenle = new SimpleButton { Text = "Başlığı Düzenle", Location = new System.Drawing.Point(795, 10), Width = 110 };
+            var btnSil = new SimpleButton { Text = "Seçiliyi Sil", Location = new System.Drawing.Point(915, 10), Width = 90 };
 
-            panel.Controls.AddRange(new Control[] { cmbDersG, txtGorev, dtSonTarih, btnEkle, btnSil });
+            panel.Controls.AddRange(new Control[] { cmbDersG, txtGorev, dtSonTarih, btnEkle, btnDuzenle, btnSil });
 
-            viewG = GridOlustur(out gridG, DockStyle.Fill);
+            viewG = GridOlustur(out gridG);
 
             // Tamamlandı sütunu: tıklayınca anında kaydedilen onay kutusu
-            var chk = new RepositoryItemCheckEdit();
+            chk = new RepositoryItemCheckEdit();
             gridG.RepositoryItems.Add(chk);
             chk.CheckedChanged += (s, e) => viewG.PostEditor();
             viewG.OptionsBehavior.EditorShowMode = DevExpress.Utils.EditorShowMode.MouseDown;
             viewG.CellValueChanged += GorevHucreDegisti;
-            gridG.Tag = chk;
 
             sayfa.Controls.Add(gridG);
             sayfa.Controls.Add(panel);
             panel.BringToFront();
             gridG.BringToFront();
 
-            btnEkle.Click += (s, e) =>
+            btnEkle.Click += (s, e) => Guvenli(() =>
             {
-                var ders = cmbDersG.SelectedItem as DersItem;
-                if (ders == null || string.IsNullOrWhiteSpace(txtGorev.Text))
+                var ders = cmbDersG.SelectedItem as Ders;
+                if (ders == null) throw new ArgumentException("Ders seçilmedi.");
+
+                repo.GorevEkle(new Gorev
                 {
-                    XtraMessageBox.Show("Ders seç ve görev yaz.");
-                    return;
-                }
-                Calistir("INSERT INTO Gorevler (DersId, Baslik, SonTarih, Tamamlandi) VALUES (@d,@b,@t,0)",
-                    "@d", ders.Id, "@b", txtGorev.Text.Trim(), "@t", dtSonTarih.DateTime.ToString("yyyy-MM-dd"));
+                    Ders = ders,
+                    Baslik = txtGorev.Text,            // boşsa model hata fırlatır
+                    SonTarih = dtSonTarih.DateTime.Date
+                });
                 txtGorev.Text = "";
                 GorevleriYukle();
-            };
+            });
 
-            btnSil.Click += (s, e) =>
+            btnDuzenle.Click += (s, e) => Guvenli(() =>
+            {
+                var satir = viewG.GetFocusedDataRow();
+                if (satir == null) return;
+
+                string yeni = XtraInputBox.Show("Yeni görev başlığı:", "Başlığı Düzenle", satir["Görev"].ToString());
+                if (yeni == null) return;
+
+                repo.GorevBaslikGuncelle(Convert.ToInt32(satir["Id"]), yeni);
+                GorevleriYukle();
+            });
+
+            btnSil.Click += (s, e) => Guvenli(() =>
             {
                 var satir = viewG.GetFocusedDataRow();
                 if (satir == null) return;
                 if (XtraMessageBox.Show("Seçili görev silinsin mi?", "Onay", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
-                Calistir("DELETE FROM Gorevler WHERE Id=@id", "@id", Convert.ToInt32(satir["Id"]));
+
+                repo.GorevSil(Convert.ToInt32(satir["Id"]));
                 GorevleriYukle();
-            };
+            });
         }
 
         private void GorevleriYukle()
         {
             yukleniyor = true;
-            var ham = Sorgula(
-                "SELECT g.Id, d.Ad AS Ders, g.Baslik, g.SonTarih, g.Tamamlandi " +
-                "FROM Gorevler g JOIN Dersler d ON d.Id = g.DersId " +
-                "ORDER BY g.Tamamlandi, g.SonTarih");
+            try
+            {
+                var dt = new DataTable();
+                dt.Columns.Add("Id", typeof(int));
+                dt.Columns.Add("Ders", typeof(string));
+                dt.Columns.Add("Görev", typeof(string));
+                dt.Columns.Add("Son Tarih", typeof(string));
+                dt.Columns.Add("Durum", typeof(string));
+                dt.Columns.Add("Tamamlandı", typeof(bool));
 
-            var tablo = new DataTable();
-            tablo.Columns.Add("Id", typeof(int));
-            tablo.Columns.Add("Ders", typeof(string));
-            tablo.Columns.Add("Görev", typeof(string));
-            tablo.Columns.Add("Son Tarih", typeof(string));
-            tablo.Columns.Add("Tamamlandı", typeof(bool));
-            foreach (DataRow r in ham.Rows)
-                tablo.Rows.Add(r["Id"], r["Ders"], r["Baslik"], r["SonTarih"], Convert.ToInt32(r["Tamamlandi"]) == 1);
+                foreach (var g in repo.GorevleriListele())
+                    dt.Rows.Add(g.Id, g.Ders.Ad, g.Baslik, g.SonTarih.ToString("yyyy-MM-dd"),
+                                g.Gecikmis ? "Gecikmiş" : "", g.Tamamlandi);
 
-            gridG.DataSource = tablo;
-            viewG.Columns["Id"].Visible = false;
-            foreach (var ad in new[] { "Ders", "Görev", "Son Tarih" })
-                viewG.Columns[ad].OptionsColumn.AllowEdit = false;
-            viewG.Columns["Tamamlandı"].ColumnEdit = (RepositoryItemCheckEdit)gridG.Tag;
-            viewG.BestFitColumns();
-            yukleniyor = false;
+                gridG.DataSource = dt;
+                viewG.Columns["Id"].Visible = false;
+                foreach (var ad in new[] { "Ders", "Görev", "Son Tarih", "Durum" })
+                    viewG.Columns[ad].OptionsColumn.AllowEdit = false;
+                viewG.Columns["Tamamlandı"].ColumnEdit = chk;
+                viewG.BestFitColumns();
+            }
+            finally
+            {
+                yukleniyor = false;
+            }
         }
 
         private void GorevHucreDegisti(object sender, DevExpress.XtraGrid.Views.Base.CellValueChangedEventArgs e)
         {
             if (yukleniyor || e.Column.FieldName != "Tamamlandı") return;
+
             var satir = viewG.GetDataRow(e.RowHandle);
-            bool bitti = Convert.ToBoolean(satir["Tamamlandı"]);
-            Calistir("UPDATE Gorevler SET Tamamlandi=@t WHERE Id=@id",
-                "@t", bitti ? 1 : 0, "@id", Convert.ToInt32(satir["Id"]));
+            Guvenli(() => repo.GorevDurumuGuncelle(
+                Convert.ToInt32(satir["Id"]), Convert.ToBoolean(satir["Tamamlandı"])));
         }
     }
 }

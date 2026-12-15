@@ -17,5 +17,7 @@ namespace YksDenemeAnaliz.Data
         List<Gorev> GorevleriListele();
         void GorevDurumuGuncelle(int id, bool tamamlandi);
         void GorevSil(int id);
+        void CalismaSureGuncelle(int id, int sureDakika);
+        void GorevBaslikGuncelle(int id, string baslik);
     }
 }
