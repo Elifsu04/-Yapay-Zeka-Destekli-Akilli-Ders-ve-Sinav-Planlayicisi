@@ -124,6 +124,14 @@ CREATE TABLE IF NOT EXISTS Ayarlar (
     HedefTYTNet REAL,
     HedefAYTNet REAL,
     SinavTarihi TEXT
+);
+CREATE TABLE IF NOT EXISTS PlanBloklari (
+    Id INTEGER PRIMARY KEY AUTOINCREMENT,
+    DersId INTEGER NOT NULL,
+    Tarih TEXT NOT NULL,
+    Baslangic TEXT NOT NULL,
+    SureDakika INTEGER NOT NULL,
+    FOREIGN KEY (DersId) REFERENCES Dersler(Id)
 );";
             using (var komut = new SQLiteCommand(sql, baglanti))
             {

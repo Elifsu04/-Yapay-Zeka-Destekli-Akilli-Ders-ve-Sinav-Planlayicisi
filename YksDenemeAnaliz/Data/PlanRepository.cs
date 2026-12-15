@@ -12,11 +12,11 @@ namespace YksDenemeAnaliz.Data
         void PlaniKaydet(List<PlanBlogu> bloklar, DateTime ilkGun, IEnumerable<int> dersIdleri);
     }
 
-    public class SqlitePlanRepository : IPlanRepository
+    public class SqlitePlanRepository : SqliteRepositoryBase, IPlanRepository
     {
         private readonly string _baglantiMetni;
 
-        public SqlitePlanRepository(string baglantiMetni)
+        public SqlitePlanRepository(string baglantiMetni) : base(baglantiMetni)
         {
             _baglantiMetni = baglantiMetni;
         }

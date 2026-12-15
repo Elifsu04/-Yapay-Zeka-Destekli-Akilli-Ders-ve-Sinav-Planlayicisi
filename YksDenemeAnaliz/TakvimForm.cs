@@ -103,7 +103,22 @@ namespace YksDenemeAnaliz
                 olaylar.Rows.Add(gun.Date, gun.Date.AddDays(1),
                     (bitti ? "✓ " : "Son gün: ") + r["Ad"] + " - " + r["Baslik"], true, bitti ? 2 : 1);
             }
-
+            // 3) Planlanan çalışma blokları
+            var plan = Sorgula(
+                "SELECT p.Tarih, p.Baslangic, p.SureDakika, d.Ad, d.SinavTuru FROM PlanBloklari p " +
+                "JOIN Dersler d ON d.Id = p.DersId");
+            foreach (DataRow r in plan.Rows)
+            {
+                DateTime gun;
+                TimeSpan saat;
+                if (!DateTime.TryParse(r["Tarih"].ToString(), out gun)) continue;
+                if (!TimeSpan.TryParse(r["Baslangic"].ToString(), out saat)) continue;
+                int dk = Convert.ToInt32(r["SureDakika"]);
+                DateTime basla = gun.Date.Add(saat);
+                olaylar.Rows.Add(basla, basla.AddMinutes(dk),
+                    "Plan: " + r["Ad"] + " (" + r["SinavTuru"] + ") - " + dk + " dk", false, 4);
+            }
+           
             depo.Appointments.Mappings.Start = "Baslangic";
             depo.Appointments.Mappings.End = "Bitis";
             depo.Appointments.Mappings.Subject = "Konu";

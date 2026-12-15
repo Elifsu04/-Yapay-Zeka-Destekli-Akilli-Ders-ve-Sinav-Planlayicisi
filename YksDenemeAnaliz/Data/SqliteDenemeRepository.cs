@@ -6,11 +6,11 @@ using YksDenemeAnaliz.Models;
 
 namespace YksDenemeAnaliz.Data
 {
-    public class SqliteDenemeRepository : IDenemeRepository
+    public class SqliteDenemeRepository : SqliteRepositoryBase, IDenemeRepository
     {
         private readonly string _baglantiMetni;
 
-        public SqliteDenemeRepository(string baglantiMetni)
+        public SqliteDenemeRepository(string baglantiMetni) : base(baglantiMetni)
         {
             _baglantiMetni = baglantiMetni;
         }

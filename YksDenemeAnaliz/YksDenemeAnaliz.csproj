@@ -273,14 +273,19 @@
     <Compile Include="AI\IOneriMotoru.cs" />
     <Compile Include="AI\KuralTabanliOneri.cs" />
     <Compile Include="AI\MlNetTahmin.cs" />
+    <Compile Include="AI\PlanUretici.cs" />
     <Compile Include="AyarlarForm.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="CalismaForm.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Data\ICalismaRepository.cs" />
     <Compile Include="Data\IDenemeRepository.cs" />
+    <Compile Include="Data\PlanRepository.cs" />
+    <Compile Include="Data\SqliteCalismaRepository.cs" />
     <Compile Include="Data\SqliteDenemeRepository.cs" />
+    <Compile Include="Data\SqliteRepositoryBase.cs" />
     <Compile Include="Form1.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -293,9 +298,12 @@
     <Compile Include="GrafikForm.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Models\CalismaKaydi.cs" />
     <Compile Include="Models\Deneme.cs" />
     <Compile Include="Models\Ders.cs" />
     <Compile Include="Models\DersSonucu.cs" />
+    <Compile Include="Models\Gorev.cs" />
+    <Compile Include="Models\PlanBlogu.cs" />
     <Compile Include="OneriForm.cs">
       <SubType>Form</SubType>
     </Compile>
