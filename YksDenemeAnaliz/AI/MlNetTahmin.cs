@@ -33,6 +33,9 @@ namespace YksDenemeAnaliz.AI
 
             int n = denemeler.Count;
             var netler = denemeler.Select(d => d.ToplamNet).ToList();
+            // Bu sınavda alınabilecek en yüksek net (soru sayılarının toplamı)
+            int tavan = denemeler.Last().Sonuclar.Sum(s => s.Ders.SoruSayisi);
+            if (tavan <= 0) tavan = 120;
 
             // Etiketi küçük aralığa çekmek SDCA'yı kararlı yapar
             const float olcek = 100f;
@@ -72,7 +75,13 @@ namespace YksDenemeAnaliz.AI
                 tahmin = k => kesim + egim * k;
                 not = "\r\n(ML.NET modeli bu az veride kararsız çıktı, en küçük kareler yöntemi kullanıldı.)";
             }
-
+           
+            // Tahminleri 0 ile sınav tavanı arasında tut
+            var hamTahmin = tahmin;
+            bool tavanaTakildi = hamTahmin(n) > tavan;
+            tahmin = k => Math.Max(0, Math.Min(tavan, hamTahmin(k)));
+            if (tavanaTakildi)
+                not += "\r\n(Doğrusal eğilim sınav tavanını (" + tavan + " net) aştığı için tahmin sınırlandı.)";
             double sonraki = tahmin(n);
             double simdiki = netler[n - 1];
 
