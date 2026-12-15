@@ -103,6 +103,12 @@ namespace YksDenemeAnaliz
                 hedefCizgisi.LineStyle.DashStyle = DevExpress.XtraCharts.DashStyle.Dash;
                 hedefCizgisi.Title.Alignment = ConstantLineTitleAlignment.Far;
                 diyagram.AxisY.ConstantLines.Add(hedefCizgisi);
+                // Eksen hem verileri hem hedefi kapsasın
+                double enYuksek = denemeler.Count > 0 ? denemeler.Max(d => d.ToplamNet) : 0;
+                double ust = Math.Max(hedef, enYuksek) * 1.1;
+                if (ust <= 0) ust = 100;
+                diyagram.AxisY.WholeRange.SetMinMaxValues(0, ust);
+                diyagram.AxisY.VisualRange.SetMinMaxValues(0, ust);
             }
 
             chartNet.Legend.Visibility = DevExpress.Utils.DefaultBoolean.False;
