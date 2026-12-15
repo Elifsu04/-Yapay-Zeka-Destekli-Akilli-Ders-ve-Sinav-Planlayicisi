@@ -81,6 +81,12 @@ namespace YksDenemeAnaliz.AI
                 var bas = TimeSpan.FromHours(17);
                 foreach (var b in gunBloklari[g])
                 {
+                    // Gece yarısını aşan blok yerleştirilmez
+                    if (bas.Add(TimeSpan.FromMinutes(b.Value)) > TimeSpan.FromHours(24))
+                    {
+                        YerlesmeyenDakika += b.Value;
+                        continue;
+                    }
                     sonuc.Add(new PlanBlogu
                     {
                         DersId = b.Key,
