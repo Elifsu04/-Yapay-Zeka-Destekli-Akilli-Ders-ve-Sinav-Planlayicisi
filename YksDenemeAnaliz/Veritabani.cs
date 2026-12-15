@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Data.SQLite;
 using System.IO;
+using YksDenemeAnaliz.Data;
+using YksDenemeAnaliz.Models;
 
 namespace YksDenemeAnaliz
 {
@@ -17,52 +19,15 @@ namespace YksDenemeAnaliz
         {
             return dogru - yanlis / 4.0;
         }
-        public class AyarBilgisi
+        // Geçiş köprüsü: eski çağrılar bozulmasın, asıl iş repository'de
+        public static Ayar AyarOku()
         {
-            public string Alan = "Sayısal";
-            public double HedefTYT = 100;
-            public double HedefAYT = 50;
-            public DateTime SinavTarihi = new DateTime(2027, 6, 19);
+            return new SqliteAyarRepository(BaglantiMetni).Oku();
         }
 
-        public static AyarBilgisi AyarOku()
+        public static void AyarKaydet(Ayar ayar)
         {
-            var ayar = new AyarBilgisi();
-            using (var baglanti = new SQLiteConnection(BaglantiMetni))
-            {
-                baglanti.Open();
-                using (var komut = new SQLiteCommand("SELECT Alan, HedefTYTNet, HedefAYTNet, SinavTarihi FROM Ayarlar WHERE Id=1", baglanti))
-                using (var okuyucu = komut.ExecuteReader())
-                {
-                    if (okuyucu.Read())
-                    {
-                        ayar.Alan = okuyucu.IsDBNull(0) ? ayar.Alan : okuyucu.GetString(0);
-                        ayar.HedefTYT = okuyucu.IsDBNull(1) ? ayar.HedefTYT : okuyucu.GetDouble(1);
-                        ayar.HedefAYT = okuyucu.IsDBNull(2) ? ayar.HedefAYT : okuyucu.GetDouble(2);
-                        DateTime t;
-                        if (!okuyucu.IsDBNull(3) && DateTime.TryParse(okuyucu.GetString(3), out t))
-                            ayar.SinavTarihi = t;
-                    }
-                }
-            }
-            return ayar;
-        }
-
-        public static void AyarKaydet(AyarBilgisi a)
-        {
-            using (var baglanti = new SQLiteConnection(BaglantiMetni))
-            {
-                baglanti.Open();
-                string sql = "INSERT OR REPLACE INTO Ayarlar (Id, Alan, HedefTYTNet, HedefAYTNet, SinavTarihi) VALUES (1, @a, @t, @y, @s)";
-                using (var komut = new SQLiteCommand(sql, baglanti))
-                {
-                    komut.Parameters.AddWithValue("@a", a.Alan);
-                    komut.Parameters.AddWithValue("@t", a.HedefTYT);
-                    komut.Parameters.AddWithValue("@y", a.HedefAYT);
-                    komut.Parameters.AddWithValue("@s", a.SinavTarihi.ToString("yyyy-MM-dd"));
-                    komut.ExecuteNonQuery();
-                }
-            }
+            new SqliteAyarRepository(BaglantiMetni).Kaydet(ayar);
         }
 
         public static void Baslat()
