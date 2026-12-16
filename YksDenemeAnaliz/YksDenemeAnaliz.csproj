@@ -270,6 +270,7 @@
     <Reference Include="System.Xml" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="AI\DersAnalizServisi.cs" />
     <Compile Include="AI\IOneriMotoru.cs" />
     <Compile Include="AI\KuralTabanliOneri.cs" />
     <Compile Include="AI\MlNetTahmin.cs" />

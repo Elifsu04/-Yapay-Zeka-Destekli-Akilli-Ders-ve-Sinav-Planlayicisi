@@ -16,20 +16,10 @@ namespace YksDenemeAnaliz
 {
     public class OneriForm : XtraForm
     {
-        private ComboBoxEdit cmbSinav;
-        private SpinEdit spnSaat;
-        private SpinEdit spnGun;
-        private SimpleButton btnPlan;
-        private LabelControl lblBilgi;
-        private GridControl grid;
-        private GridView view;
-        private MemoEdit memo;
-
         private readonly IDenemeRepository repo = new SqliteDenemeRepository(Veritabani.BaglantiMetni);
         private readonly IPlanRepository planRepo = new SqlitePlanRepository(Veritabani.BaglantiMetni);
-
-        // Plan üretiminde kullanılan ders ağırlıkları (DersId -> ağırlık)
-        private readonly Dictionary<int, double> sonAgirlik = new Dictionary<int, double>();
+        private readonly IAyarRepository ayarRepo = new SqliteAyarRepository(Veritabani.BaglantiMetni);
+        private readonly DersAnalizServisi analizServisi = new DersAnalizServisi();
 
         // Çok biçimlilik: hepsi IOneriMotoru, form hangisinin ne yaptığını bilmiyor
         private readonly List<IOneriMotoru> motorlar = new List<IOneriMotoru>
@@ -38,16 +28,17 @@ namespace YksDenemeAnaliz
             new MlNetTahmin()
         };
 
-        // Bir dersin denemelerdeki sonuçları
-        private class DersVerisi
-        {
-            public int Id;
-            public string Ad;
-            public int SoruSayisi;
-            public List<double> Netler = new List<double>();
-            public List<int> Dogrular = new List<int>();
-            public List<int> Yanlislar = new List<int>();
-        }
+        // Plan üretiminde kullanılan ders ağırlıkları (DersId -> ağırlık)
+        private readonly Dictionary<int, double> sonAgirlik = new Dictionary<int, double>();
+
+        private ComboBoxEdit cmbSinav;
+        private SpinEdit spnSaat;
+        private SpinEdit spnGun;
+        private SimpleButton btnPlan;
+        private LabelControl lblBilgi;
+        private GridControl grid;
+        private GridView view;
+        private MemoEdit memo;
 
         public OneriForm()
         {
@@ -108,142 +99,64 @@ namespace YksDenemeAnaliz
 
         private void OnerileriHesapla()
         {
-            string sinav = cmbSinav.Text;
-            var ayar = Veritabani.AyarOku();
-            string alan = sinav == "TYT" ? "Ortak" : ayar.Alan;
-            double hedefToplam = sinav == "TYT" ? ayar.HedefTYT : ayar.HedefAYT;
-
-            int kalanGun = (int)Math.Ceiling((ayar.SinavTarihi.Date - DateTime.Today).TotalDays);
-            lblBilgi.Text = "YKS'ye " + Math.Max(kalanGun, 0) + " gün (" + Math.Max(kalanGun / 7, 0) +
-                            " hafta) kaldı  |  Hedef " + sinav + " neti: " + hedefToplam.ToString("0.##");
-
-            // 1) Veriyi oku: dersleri ve denemelerdeki sonuçlarını
-            var dersler = new Dictionary<int, DersVerisi>();
-            using (var baglanti = new SQLiteConnection(Veritabani.BaglantiMetni))
+            try
             {
-                baglanti.Open();
+                string sinav = cmbSinav.Text;
+                Ayar ayar = ayarRepo.Oku();
+                string alan = sinav == "TYT" ? "Ortak" : ayar.Alan;
+                double hedefToplam = sinav == "TYT" ? ayar.HedefTYT : ayar.HedefAYT;
 
-                using (var k = new SQLiteCommand(
-                    "SELECT Id, Ad, SoruSayisi FROM Dersler WHERE SinavTuru=@s AND Alan=@a ORDER BY Id", baglanti))
-                {
-                    k.Parameters.AddWithValue("@s", sinav);
-                    k.Parameters.AddWithValue("@a", alan);
-                    using (var o = k.ExecuteReader())
-                        while (o.Read())
-                            dersler[o.GetInt32(0)] = new DersVerisi
-                            {
-                                Id = o.GetInt32(0),
-                                Ad = o.GetString(1),
-                                SoruSayisi = o.GetInt32(2)
-                            };
-                }
+                lblBilgi.Text = "YKS'ye " + Math.Max(ayar.KalanGun, 0) + " gün (" +
+                                Math.Max(ayar.KalanGun / 7, 0) + " hafta) kaldı  |  Hedef " +
+                                sinav + " neti: " + hedefToplam.ToString("0.##");
 
-                string sql = "SELECT r.DersId, r.Dogru, r.Yanlis, r.Net FROM DenemeSonuclari r " +
-                             "JOIN Denemeler n ON n.Id = r.DenemeId " +
-                             "WHERE n.SinavTuru=@s ORDER BY r.DenemeId";
-                using (var k = new SQLiteCommand(sql, baglanti))
-                {
-                    k.Parameters.AddWithValue("@s", sinav);
-                    using (var o = k.ExecuteReader())
-                        while (o.Read())
-                        {
-                            DersVerisi d;
-                            if (!dersler.TryGetValue(o.GetInt32(0), out d)) continue;
-                            d.Dogrular.Add(o.GetInt32(1));
-                            d.Yanlislar.Add(o.GetInt32(2));
-                            d.Netler.Add(o.GetDouble(3));
-                        }
-                }
+                // Veri katmanından modeller gelir (denemeler eskiden yeniye sıralanır)
+                var dersler = repo.DersleriGetir(sinav, alan);
+                var denemeler = repo.Listele().Where(d => d.Tur == sinav).Reverse().ToList();
+
+                // İş mantığı serviste
+                var sonuclar = analizServisi.Analiz(dersler, denemeler, hedefToplam, (double)spnSaat.Value);
+
+                sonAgirlik.Clear();
+                foreach (var s in sonuclar) sonAgirlik[s.Ders.Id] = s.Agirlik;
+
+                var tablo = new DataTable();
+                tablo.Columns.Add("Ders", typeof(string));
+                tablo.Columns.Add("Son 3 Ort.", typeof(double));
+                tablo.Columns.Add("Hedef", typeof(double));
+                tablo.Columns.Add("Fark", typeof(double));
+                tablo.Columns.Add("Durum", typeof(string));
+                tablo.Columns.Add("Öneri", typeof(string));
+                tablo.Columns.Add("Haftalık Saat", typeof(double));
+                foreach (var s in sonuclar)
+                    tablo.Rows.Add(s.Ders.Ad, Math.Round(s.SonOrtalama, 2), Math.Round(s.Hedef, 2),
+                                   Math.Round(s.Fark, 2), s.Durum, s.Oneri, Math.Round(s.HaftalikSaat, 1));
+
+                var gorunum = tablo.DefaultView;
+                gorunum.Sort = "[Haftalık Saat] DESC";
+                grid.DataSource = gorunum;
+                view.BestFitColumns();
+                view.Columns["Ders"].Width = 110;
+                view.Columns["Durum"].Width = 130;
+                view.Columns["Haftalık Saat"].Width = 90;
+                view.Columns["Öneri"].Width = 450;
+
+                YorumlariGoster(denemeler, hedefToplam);
             }
-
-            int toplamSoru = dersler.Values.Sum(d => d.SoruSayisi);
-            if (toplamSoru == 0) return;
-
-            // 2) Her ders için analiz
-            var tablo = new DataTable();
-            tablo.Columns.Add("Ders", typeof(string));
-            tablo.Columns.Add("Son 3 Ort.", typeof(double));
-            tablo.Columns.Add("Hedef", typeof(double));
-            tablo.Columns.Add("Fark", typeof(double));
-            tablo.Columns.Add("Durum", typeof(string));
-            tablo.Columns.Add("Öneri", typeof(string));
-            tablo.Columns.Add("Haftalık Saat", typeof(double));
-
-            var agirliklar = new Dictionary<string, double>();
-            var satirlar = new List<object[]>();
-
-            foreach (var d in dersler.Values)
+            catch (SQLiteException ex)
             {
-                double hedefDers = hedefToplam * d.SoruSayisi / toplamSoru;
-
-                if (d.Netler.Count == 0)
-                {
-                    satirlar.Add(new object[] { d.Ad, 0.0, Math.Round(hedefDers, 2), Math.Round(hedefDers, 2),
-                        "Veri yok", "Bu dersten henüz deneme girilmedi.", 0.0 });
-                    agirliklar[d.Ad] = hedefDers;
-                    continue;
-                }
-
-                var son = d.Netler.Skip(Math.Max(0, d.Netler.Count - 3)).ToList();
-                double ort = son.Average();
-                double fark = hedefDers - ort;
-
-                double trend = son.Count >= 2 ? son.Last() - son.First() : 0;
-                bool geriliyor = trend < -0.5;
-
-                int sonD = d.Dogrular.Skip(Math.Max(0, d.Dogrular.Count - 3)).Sum();
-                int sonY = d.Yanlislar.Skip(Math.Max(0, d.Yanlislar.Count - 3)).Sum();
-                double yanlisOrani = (sonD + sonY) > 0 ? (double)sonY / (sonD + sonY) : 0;
-                bool dikkat = yanlisOrani > 0.30 && sonY >= 3;
-
-                string durum, oneri;
-                if (fark <= 0) { durum = "Hedefte"; oneri = "Seviyeni koru, haftada bir tekrar yeterli."; }
-                else if (fark < hedefDers * 0.15) { durum = "Hedefe yakın"; oneri = "Konu eksiklerini tespit edip kısa tekrar yap."; }
-                else { durum = "Öncelikli"; oneri = "Konu eksiğini kapat, ardından soru çözümüne ağırlık ver."; }
-
-                if (geriliyor) { durum += " / Gerileyen"; oneri += " Netin düşüyor, son denemedeki yanlışlarını incele."; }
-                if (dikkat) oneri += " Yanlış oranın %" + (yanlisOrani * 100).ToString("0") +
-                                     ": bilgi değil dikkat hatası olabilir, emin olmadığın soruyu boş bırak.";
-
-                double agirlik = Math.Max(fark, 0.2) * (geriliyor ? 1.5 : 1.0);
-                agirliklar[d.Ad] = agirlik;
-
-                satirlar.Add(new object[] { d.Ad, Math.Round(ort, 2), Math.Round(hedefDers, 2),
-                    Math.Round(fark, 2), durum, oneri, 0.0 });
+                XtraMessageBox.Show("Veritabanı hatası: " + ex.Message, "Hata");
             }
-
-            // Plan üreticisi için DersId -> ağırlık
-            sonAgirlik.Clear();
-            foreach (var d in dersler.Values) sonAgirlik[d.Id] = agirliklar[d.Ad];
-
-            // 3) Haftalık saati ağırlığa göre dağıt
-            double toplamAgirlik = agirliklar.Values.Sum();
-            double haftalikSaat = (double)spnSaat.Value;
-            foreach (var s in satirlar)
+            catch (ArgumentException ex)
             {
-                string ad = (string)s[0];
-                s[6] = Math.Round(haftalikSaat * agirliklar[ad] / toplamAgirlik, 1);
-                tablo.Rows.Add(s);
+                XtraMessageBox.Show(ex.Message, "Geçersiz veri");
             }
-
-            var gorunum = tablo.DefaultView;
-            gorunum.Sort = "[Haftalık Saat] DESC";
-            grid.DataSource = gorunum;
-            view.BestFitColumns();
-            view.Columns["Ders"].Width = 110;
-            view.Columns["Durum"].Width = 130;
-            view.Columns["Haftalık Saat"].Width = 90;
-            view.Columns["Öneri"].Width = 450;
-
-            YorumlariGoster(sinav, hedefToplam);
         }
 
-        private void YorumlariGoster(string sinav, double hedef)
+        private void YorumlariGoster(List<Deneme> denemeler, double hedef)
         {
             try
             {
-                // Listele() yeniden eskiye döner, motorlar eskiden yeniye bekliyor
-                var denemeler = repo.Listele().Where(d => d.Tur == sinav).Reverse().ToList();
                 var sb = new StringBuilder();
                 foreach (var m in motorlar)
                 {
