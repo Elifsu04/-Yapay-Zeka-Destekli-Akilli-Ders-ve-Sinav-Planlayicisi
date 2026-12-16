@@ -43,7 +43,16 @@ namespace YksDenemeAnaliz
         public Form1()
         {
             InitializeComponent();
+            ribbonControl1.Minimized = true;   // boş şerit küçülür, sadece sekme adı kalır
             ArayuzuKur();
+            ribbonPage1.Text = "Ana Sayfa";
+            ribbonPageGroup1.Text = "Ekranlar";
+            RibbonDugmeEkle("Geçmiş Denemeler", () => new GecmisForm().ShowDialog(this));
+            RibbonDugmeEkle("Grafikler", () => new GrafikForm().ShowDialog(this));
+            RibbonDugmeEkle("Öneriler", () => new OneriForm().ShowDialog(this));
+            RibbonDugmeEkle("Çalışma/Görev", () => new CalismaForm().ShowDialog(this));
+            RibbonDugmeEkle("Haftalık Plan", () => new TakvimForm().ShowDialog(this));
+            RibbonDugmeEkle("Ayarlar", () => new AyarlarForm().ShowDialog(this));
         }
 
         private void ArayuzuKur()
@@ -84,7 +93,7 @@ namespace YksDenemeAnaliz
             btnCalisma.Click += (s, e) => new CalismaForm().ShowDialog(this);
             btnTakvim = new SimpleButton { Text = "Haftalık Plan", Location = new System.Drawing.Point(1390, 15), Width = 100 };
             btnTakvim.Click += (s, e) => new TakvimForm().ShowDialog(this);
-            ustPanel.Controls.AddRange(new Control[] { lblSinav, cmbSinav, lblAlan, cmbAlan, lblAd, txtDenemeAdi, btnKaydet, lblToplam, btnGecmis, btnGrafik, btnAyarlar, btnOneri, btnCalisma, btnTakvim});
+            ustPanel.Controls.AddRange(new Control[] { lblSinav, cmbSinav, lblAlan, cmbAlan, lblAd, txtDenemeAdi, btnKaydet, lblToplam });
 
             // Grid
             gridDenemeler = new GridControl { Dock = DockStyle.Fill };
@@ -219,7 +228,9 @@ namespace YksDenemeAnaliz
                     sonuc.Yanlis = Convert.ToInt32(r["Yanlış"]);
                     deneme.Sonuclar.Add(sonuc);
                 }
-
+                if (deneme.Sonuclar.All(s => s.Dogru + s.Yanlis == 0))
+                    throw new ArgumentException("En az bir derse doğru ya da yanlış girmelisin.");
+                
                 repo.Ekle(deneme);
 
                 XtraMessageBox.Show("Deneme kaydedildi. Toplam net: " + deneme.ToplamNet.ToString("0.00"));
@@ -234,6 +245,12 @@ namespace YksDenemeAnaliz
             {
                 XtraMessageBox.Show("Veritabanı hatası: " + ex.Message, "Hata");
             }
+        }
+        private void RibbonDugmeEkle(string metin, Action islem)
+        {
+            var dugme = new DevExpress.XtraBars.BarButtonItem(ribbonControl1.Manager, metin);
+            dugme.ItemClick += (s, e) => islem();
+            ribbonPageGroup1.ItemLinks.Add(dugme);
         }
     }
 }

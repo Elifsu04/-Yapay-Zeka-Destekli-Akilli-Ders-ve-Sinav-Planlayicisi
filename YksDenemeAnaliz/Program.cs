@@ -18,6 +18,8 @@ namespace YksDenemeAnaliz
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Veritabani.Baslat();
+            DevExpress.Skins.SkinManager.EnableFormSkins();
+            DevExpress.LookAndFeel.UserLookAndFeel.Default.SetSkinStyle("Office 2007 Pink");
             Application.Run(new Form1());
         }
     }
