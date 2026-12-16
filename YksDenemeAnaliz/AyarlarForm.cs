@@ -16,12 +16,13 @@ namespace YksDenemeAnaliz
         private DateEdit dtSinav;
         private LabelControl lblKalan;
         private SimpleButton btnKaydet;
+        private SimpleButton btnDemo;
 
         public AyarlarForm()
         {
             Text = "Ayarlar";
             Width = 380;
-            Height = 270;
+            Height = 310;
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -49,8 +50,10 @@ namespace YksDenemeAnaliz
             lblKalan.Appearance.Font = new System.Drawing.Font("Segoe UI", 10, System.Drawing.FontStyle.Bold);
 
             btnKaydet = new SimpleButton { Text = "Kaydet", Location = new System.Drawing.Point(260, 195), Width = 80 };
+            btnDemo = new SimpleButton { Text = "Demo Verisi Yükle (sunum için)", Location = new System.Drawing.Point(20, 235), Width = 220 };
+            btnDemo.Click += BtnDemo_Click;
 
-            Controls.AddRange(new Control[] { cmbAlan, spnTYT, spnAYT, dtSinav, lblKalan, btnKaydet });
+            Controls.AddRange(new Control[] { cmbAlan, spnTYT, spnAYT, dtSinav, lblKalan, btnKaydet, btnDemo });
 
             try
             {
@@ -100,6 +103,26 @@ namespace YksDenemeAnaliz
             catch (SQLiteException ex)
             {
                 XtraMessageBox.Show("Veritabanı hatası: " + ex.Message, "Hata");
+            }
+        }
+        private void BtnDemo_Click(object sender, EventArgs e)
+        {
+            if (XtraMessageBox.Show(
+                    "Örnek amaçlı 6 TYT ve 3 AYT denemesi eklenecek. Gerçek verilerin silinmez. Devam edilsin mi?",
+                    "Demo verisi", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+
+            try
+            {
+                DemoVeri.Yukle(new SqliteDenemeRepository(Veritabani.BaglantiMetni), repo.Oku());
+                XtraMessageBox.Show("Demo verisi yüklendi.");
+            }
+            catch (SQLiteException ex)
+            {
+                XtraMessageBox.Show("Veritabanı hatası: " + ex.Message, "Hata");
+            }
+            catch (ArgumentException ex)
+            {
+                XtraMessageBox.Show(ex.Message, "Geçersiz veri");
             }
         }
     }

@@ -23,7 +23,7 @@ namespace YksDenemeAnaliz.AI
 
     public class MlNetTahmin : IOneriMotoru
     {
-        public string Ad { get { return "ML.NET net tahmini (regresyon)"; } }
+        public string Ad { get { return "ML.NET net tahmini (OLS regresyon)"; } }
 
         public string Yorumla(List<Deneme> denemeler, double hedefNet)
         {
@@ -33,11 +33,11 @@ namespace YksDenemeAnaliz.AI
 
             int n = denemeler.Count;
             var netler = denemeler.Select(d => d.ToplamNet).ToList();
+
             // Bu sınavda alınabilecek en yüksek net (soru sayılarının toplamı)
             int tavan = denemeler.Last().Sonuclar.Sum(s => s.Ders.SoruSayisi);
             if (tavan <= 0) tavan = 120;
 
-            // Etiketi küçük aralığa çekmek SDCA'yı kararlı yapar
             const float olcek = 100f;
             var egitim = netler
                 .Select((net, i) => new NetVerisi { Sira = i, Net = (float)(net / olcek) })
@@ -51,12 +51,11 @@ namespace YksDenemeAnaliz.AI
                 var ml = new MLContext(seed: 1);
                 var veri = ml.Data.LoadFromEnumerable(egitim);
 
+                // OLS: küçük veri kümelerinde kararlı, kapalı formda çözen ML.NET eğiticisi
                 var boru = ml.Transforms.Concatenate("Features", "Sira")
-                    .Append(ml.Transforms.NormalizeMinMax("Features"))
-                    .Append(ml.Regression.Trainers.Sdca(
+                    .Append(ml.Regression.Trainers.Ols(
                         labelColumnName: "Label",
-                        featureColumnName: "Features",
-                        maximumNumberOfIterations: 200));
+                        featureColumnName: "Features"));
 
                 var model = boru.Fit(veri);
                 var motor = ml.Model.CreatePredictionEngine<NetVerisi, NetTahminiSonucu>(model);
@@ -69,19 +68,19 @@ namespace YksDenemeAnaliz.AI
             }
             catch (Exception)
             {
-                // Yedek: aynı problemi analitik çözen en küçük kareler yöntemi
+                // Yedek: aynı problemi elle çözen en küçük kareler yöntemi
                 double egim, kesim;
                 EnKucukKareler(netler, out egim, out kesim);
                 tahmin = k => kesim + egim * k;
-                not = "\r\n(ML.NET modeli bu az veride kararsız çıktı, en küçük kareler yöntemi kullanıldı.)";
+                not = "\r\n(ML.NET modeli çalıştırılamadı, aynı yöntemin elle hesaplanan sürümü kullanıldı.)";
             }
-           
+
             // Tahminleri 0 ile sınav tavanı arasında tut
             var hamTahmin = tahmin;
-            bool tavanaTakildi = hamTahmin(n) > tavan;
-            tahmin = k => Math.Max(0, Math.Min(tavan, hamTahmin(k)));
-            if (tavanaTakildi)
+            if (hamTahmin(n) > tavan)
                 not += "\r\n(Doğrusal eğilim sınav tavanını (" + tavan + " net) aştığı için tahmin sınırlandı.)";
+            tahmin = k => Math.Max(0, Math.Min(tavan, hamTahmin(k)));
+
             double sonraki = tahmin(n);
             double simdiki = netler[n - 1];
 
