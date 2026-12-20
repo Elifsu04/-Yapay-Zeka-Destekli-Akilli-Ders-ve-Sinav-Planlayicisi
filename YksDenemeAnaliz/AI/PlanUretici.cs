@@ -1,103 +1,311 @@
-﻿using System;
+﻿
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using YksDenemeAnaliz.Models;
 
 namespace YksDenemeAnaliz.AI
 {
-    // Ağırlıklara göre haftalık çalışma planı üreten kural tabanlı planlayıcı
     public class PlanUretici
     {
         public int YerlesmeyenDakika { get; private set; }
 
-        public List<PlanBlogu> Uret(Dictionary<int, double> agirlik, double haftalikSaat,
-                                    double gunlukMaxSaat, DateTime ilkGun, int gunSayisi)
+        // Eski kullanım: mevcut kodlarla uyumluluk sağlar.
+        public List<PlanBlogu> Uret(
+            Dictionary<int, double> agirlik,
+            double haftalikSaat,
+            double gunlukMaxSaat,
+            DateTime ilkGun,
+            int gunSayisi)
         {
-            if (agirlik == null || agirlik.Count == 0)
-                throw new ArgumentException("Plan için ders ağırlığı bulunamadı.");
-            if (haftalikSaat <= 0 || gunlukMaxSaat <= 0 || gunSayisi <= 0)
-                throw new ArgumentException("Plan parametreleri geçersiz.");
+            return Uret(
+                agirlik,
+                haftalikSaat,
+                gunlukMaxSaat,
+                ilkGun,
+                gunSayisi,
+                new TimeSpan(17, 0, 0),
+                15);
+        }
 
+        // Yeni kullanım: başlangıç saati ve mola süresi seçilebilir.
+        public List<PlanBlogu> Uret(
+            Dictionary<int, double> agirlik,
+            double haftalikSaat,
+            double gunlukMaxSaat,
+            DateTime ilkGun,
+            int gunSayisi,
+            TimeSpan baslangicSaati,
+            int molaDakikasi)
+        {
             YerlesmeyenDakika = 0;
+
+            // 1. Giriş kontrolleri
+            if (agirlik == null || agirlik.Count == 0)
+                throw new ArgumentException(
+                    "Plan için ders ağırlığı bulunamadı.");
+
+            if (double.IsNaN(haftalikSaat) ||
+                double.IsInfinity(haftalikSaat) ||
+                haftalikSaat <= 0)
+                throw new ArgumentException(
+                    "Haftalık çalışma saati geçersiz.");
+
+            if (double.IsNaN(gunlukMaxSaat) ||
+                double.IsInfinity(gunlukMaxSaat) ||
+                gunlukMaxSaat <= 0 ||
+                gunlukMaxSaat > 12)
+                throw new ArgumentException(
+                    "Günlük çalışma saati 0 ile 12 arasında olmalıdır.");
+
+            if (gunSayisi <= 0 || gunSayisi > 90)
+                throw new ArgumentException(
+                    "Plan gün sayısı 1 ile 90 arasında olmalıdır.");
+
+            if (ilkGun == DateTime.MinValue)
+                throw new ArgumentException(
+                    "Başlangıç tarihi geçersiz.");
+
+            if (baslangicSaati < TimeSpan.Zero ||
+                baslangicSaati >= TimeSpan.FromDays(1))
+                throw new ArgumentException(
+                    "Başlangıç saati geçersiz.");
+
+            if (molaDakikasi < 0 || molaDakikasi > 180)
+                throw new ArgumentException(
+                    "Mola süresi 0 ile 180 dakika arasında olmalıdır.");
+
+            if (agirlik.Any(x =>
+                x.Key <= 0 ||
+                double.IsNaN(x.Value) ||
+                double.IsInfinity(x.Value) ||
+                x.Value < 0))
+                throw new ArgumentException(
+                    "Ders kimliği veya ağırlığı geçersiz.");
+
             double toplamAgirlik = agirlik.Values.Sum();
-            double toplamDk = haftalikSaat * 60;
 
-            // 1) Her dersin süresini 15 dk'ya yuvarlayıp 60 dk'lık bloklara böl
-            var kuyruklar = new Dictionary<int, Queue<int>>();
-            foreach (var kv in agirlik)
-            {
-                int dk = (int)(Math.Round(toplamDk * kv.Value / toplamAgirlik / 15.0) * 15);
-                var q = new Queue<int>();
-                while (dk >= 60) { q.Enqueue(60); dk -= 60; }
-                if (dk >= 30) q.Enqueue(dk);
-                if (q.Count > 0) kuyruklar[kv.Key] = q;
-            }
+            if (double.IsNaN(toplamAgirlik) ||
+                double.IsInfinity(toplamAgirlik) ||
+                toplamAgirlik <= 0)
+                throw new ArgumentException(
+                    "Toplam ders ağırlığı geçersiz.");
 
-            // 2) Dersleri dağıtarak sırala: her seferinde en çok bloğu kalan dersten al
-            var sirali = new List<KeyValuePair<int, int>>();
-            while (kuyruklar.Count > 0)
-            {
-                var en = kuyruklar.OrderByDescending(k => k.Value.Count).First();
-                sirali.Add(new KeyValuePair<int, int>(en.Key, en.Value.Dequeue()));
-                if (en.Value.Count == 0) kuyruklar.Remove(en.Key);
-            }
+            // 2. Haftalık toplam süre
+            double hedefDakika = haftalikSaat * 60;
 
-            // 3) Günlere yerleştir
-            int kapasite = (int)(gunlukMaxSaat * 60);
-            var yuk = new int[gunSayisi];
-            var gunDersleri = new List<HashSet<int>>();
-            var gunBloklari = new List<List<KeyValuePair<int, int>>>();
-            for (int g = 0; g < gunSayisi; g++)
-            {
-                gunDersleri.Add(new HashSet<int>());
-                gunBloklari.Add(new List<KeyValuePair<int, int>>());
-            }
+            if (double.IsNaN(hedefDakika) ||
+                double.IsInfinity(hedefDakika) ||
+                hedefDakika > int.MaxValue)
+                throw new ArgumentException(
+                    "Haftalık süre çok yüksek.");
 
-            foreach (var b in sirali)
-            {
-                int secilen = -1;
-                // Önce bu dersin o gün olmadığı, en az yüklü gün
-                for (int g = 0; g < gunSayisi; g++)
-                    if (yuk[g] + b.Value <= kapasite && !gunDersleri[g].Contains(b.Key)
-                        && (secilen < 0 || yuk[g] < yuk[secilen]))
-                        secilen = g;
-                // Olmazsa aynı dersin tekrar etmesine izin ver
-                if (secilen < 0)
-                    for (int g = 0; g < gunSayisi; g++)
-                        if (yuk[g] + b.Value <= kapasite && (secilen < 0 || yuk[g] < yuk[secilen]))
-                            secilen = g;
+            int toplamDakika = (int)Math.Round(
+                hedefDakika,
+                MidpointRounding.AwayFromZero);
 
-                if (secilen < 0) { YerlesmeyenDakika += b.Value; continue; }
-
-                yuk[secilen] += b.Value;
-                gunDersleri[secilen].Add(b.Key);
-                gunBloklari[secilen].Add(b);
-            }
-
-            // 4) Saat ata: her gün 17:00'den başla, bloklar arası 15 dk ara
-            var sonuc = new List<PlanBlogu>();
-            for (int g = 0; g < gunSayisi; g++)
-            {
-                var bas = TimeSpan.FromHours(17);
-                foreach (var b in gunBloklari[g])
+            // 3. Ders ağırlıklarına göre süre dağıtımı
+            var dagitim = agirlik
+                .Where(x => x.Value > 0)
+                .Select(x =>
                 {
-                    // Gece yarısını aşan blok yerleştirilmez
-                    if (bas.Add(TimeSpan.FromMinutes(b.Value)) > TimeSpan.FromHours(24))
+                    double pay =
+                        toplamDakika * (x.Value / toplamAgirlik);
+
+                    int tamDakika = (int)Math.Floor(pay);
+
+                    return new
                     {
-                        YerlesmeyenDakika += b.Value;
-                        continue;
-                    }
-                    sonuc.Add(new PlanBlogu
-                    {
-                        DersId = b.Key,
-                        Tarih = ilkGun.Date.AddDays(g),
-                        Baslangic = bas,
-                        SureDakika = b.Value
-                    });
-                    bas = bas.Add(TimeSpan.FromMinutes(b.Value + 15));
+                        DersId = x.Key,
+                        Dakika = tamDakika,
+                        Kalan = pay - tamDakika
+                    };
+                })
+                .ToList();
+
+            var sureler = dagitim.ToDictionary(
+                x => x.DersId,
+                x => x.Dakika);
+
+            int dagitilanDakika = sureler.Values.Sum();
+
+            int kalanDakika =
+                toplamDakika - dagitilanDakika;
+
+            foreach (var item in dagitim
+                .OrderByDescending(x => x.Kalan)
+                .ThenBy(x => x.DersId)
+                .Take(kalanDakika))
+            {
+                sureler[item.DersId]++;
+            }
+
+            // 4. Dersleri en fazla 60 dakikalık bloklara ayır
+            var bloklar =
+                new List<KeyValuePair<int, int>>();
+
+            foreach (var item in sureler)
+            {
+                int kalan = item.Value;
+
+                while (kalan > 0)
+                {
+                    int blokDakika = Math.Min(60, kalan);
+
+                    bloklar.Add(
+                        new KeyValuePair<int, int>(
+                            item.Key,
+                            blokDakika));
+
+                    kalan -= blokDakika;
                 }
             }
-            return sonuc;
+
+            // Büyük blokları önce yerleştir.
+            bloklar = bloklar
+                .OrderByDescending(x => x.Value)
+                .ThenBy(x => x.Key)
+                .ToList();
+
+            // 5. Günlük kapasite
+            int gunlukMaxDakika = (int)Math.Floor(
+                gunlukMaxSaat * 60);
+
+            // Başlangıç saatinden gece yarısına kadar kalan süre.
+            int gunlukZamanAraligi =
+                (int)(TimeSpan.FromDays(1) - baslangicSaati)
+                .TotalMinutes;
+
+            // Kullanıcının belirlediği günlük sınır ile
+            // kullanılabilir zaman aralığının küçüğü alınır.
+            int gunlukKapasite = Math.Min(
+                gunlukMaxDakika,
+                gunlukZamanAraligi);
+
+            var gunlukCalisma = new int[gunSayisi];
+            var gunlukGecenSure = new int[gunSayisi];
+
+            var gunBloklari =
+                new List<List<KeyValuePair<int, int>>>();
+
+            for (int i = 0; i < gunSayisi; i++)
+            {
+                gunBloklari.Add(
+                    new List<KeyValuePair<int, int>>());
+            }
+
+            // 6. Blokları günlere dengeli dağıt
+            foreach (var blok in bloklar)
+            {
+                int secilenGun = -1;
+                int enAzCalisma = int.MaxValue;
+
+                // Önce farklı derslerin art arda gelmesini tercih et.
+                for (int g = 0; g < gunSayisi; g++)
+                {
+                    int mola = gunBloklari[g].Count > 0
+                        ? molaDakikasi
+                        : 0;
+
+                    int yeniCalisma =
+                        gunlukCalisma[g] + blok.Value;
+
+                    int yeniGecenSure =
+                        gunlukGecenSure[g] +
+                        mola + blok.Value;
+
+                    if (yeniCalisma > gunlukKapasite ||
+                        yeniGecenSure > gunlukZamanAraligi)
+                        continue;
+
+                    bool ayniDers =
+                        gunBloklari[g].Count > 0 &&
+                        gunBloklari[g].Last().Key == blok.Key;
+
+                    if (ayniDers)
+                        continue;
+
+                    if (yeniCalisma < enAzCalisma)
+                    {
+                        enAzCalisma = yeniCalisma;
+                        secilenGun = g;
+                    }
+                }
+
+                // Farklı ders mümkün değilse aynı derse izin ver.
+                if (secilenGun == -1)
+                {
+                    for (int g = 0; g < gunSayisi; g++)
+                    {
+                        int mola = gunBloklari[g].Count > 0
+                            ? molaDakikasi
+                            : 0;
+
+                        int yeniCalisma =
+                            gunlukCalisma[g] + blok.Value;
+
+                        int yeniGecenSure =
+                            gunlukGecenSure[g] +
+                            mola + blok.Value;
+
+                        if (yeniCalisma > gunlukKapasite ||
+                            yeniGecenSure > gunlukZamanAraligi)
+                            continue;
+
+                        if (yeniCalisma < enAzCalisma)
+                        {
+                            enAzCalisma = yeniCalisma;
+                            secilenGun = g;
+                        }
+                    }
+                }
+
+                // Hiçbir güne sığmayan süre.
+                if (secilenGun == -1)
+                {
+                    YerlesmeyenDakika += blok.Value;
+                    continue;
+                }
+
+                int ara = gunBloklari[secilenGun].Count > 0
+                    ? molaDakikasi
+                    : 0;
+
+                gunlukCalisma[secilenGun] += blok.Value;
+
+                gunlukGecenSure[secilenGun] +=
+                    ara + blok.Value;
+
+                gunBloklari[secilenGun].Add(blok);
+            }
+
+            // 7. Tarih ve başlangıç saatlerini oluştur
+            var sonuc = new List<PlanBlogu>();
+
+            for (int g = 0; g < gunSayisi; g++)
+            {
+                TimeSpan baslangic = baslangicSaati;
+
+                foreach (var blok in gunBloklari[g])
+                {
+                    sonuc.Add(new PlanBlogu
+                    {
+                        DersId = blok.Key,
+                        Tarih = ilkGun.Date.AddDays(g),
+                        Baslangic = baslangic,
+                        SureDakika = blok.Value
+                    });
+
+                    baslangic = baslangic.Add(
+                        TimeSpan.FromMinutes(
+                            blok.Value + molaDakikasi));
+                }
+            }
+
+            return sonuc
+                .OrderBy(x => x.Tarih)
+                .ThenBy(x => x.Baslangic)
+                .ToList();
         }
     }
 }

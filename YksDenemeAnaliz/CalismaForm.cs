@@ -72,11 +72,27 @@ namespace YksDenemeAnaliz
             }
             catch (ArgumentException ex)
             {
-                XtraMessageBox.Show(ex.Message, "Geçersiz giriş");
+                XtraMessageBox.Show(
+                    ex.Message,
+                    "Geçersiz giriş",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
             }
             catch (SQLiteException ex)
             {
-                XtraMessageBox.Show("Veritabanı hatası: " + ex.Message, "Hata");
+                XtraMessageBox.Show(
+                    "Veritabanı hatası: " + ex.Message,
+                    "Veritabanı hatası",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+            }
+            catch (Exception ex)
+            {
+                XtraMessageBox.Show(
+                    "Beklenmeyen bir hata oluştu: " + ex.Message,
+                    "Hata",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
             }
         }
 

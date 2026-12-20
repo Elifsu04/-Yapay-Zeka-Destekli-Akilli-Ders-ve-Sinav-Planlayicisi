@@ -1,185 +1,520 @@
-﻿using System;
+﻿
+using System;
 using System.Collections.Generic;
 using System.Data.SQLite;
 using System.Globalization;
+using System.Linq;
 using YksDenemeAnaliz.Models;
 
 namespace YksDenemeAnaliz.Data
 {
-    public class SqliteDenemeRepository : SqliteRepositoryBase, IDenemeRepository
+    public class SqliteDenemeRepository :
+        SqliteRepositoryBase, IDenemeRepository
     {
         private readonly string _baglantiMetni;
 
-        public SqliteDenemeRepository(string baglantiMetni) : base(baglantiMetni)
+        public SqliteDenemeRepository(string baglantiMetni)
+            : base(baglantiMetni)
         {
+            if (string.IsNullOrWhiteSpace(baglantiMetni))
+                throw new ArgumentException(
+                    "Veritabanı bağlantı metni boş olamaz.");
+
             _baglantiMetni = baglantiMetni;
         }
 
-        public List<Ders> DersleriGetir(string sinavTuru, string alan)
+        // DERSLERİ GETİR
+        public List<Ders> DersleriGetir(
+            string sinavTuru, string alan)
         {
+            if (string.IsNullOrWhiteSpace(sinavTuru))
+                throw new ArgumentException(
+                    "Sınav türü belirtilmelidir.");
+
+            if (string.IsNullOrWhiteSpace(alan))
+                throw new ArgumentException(
+                    "Ders alanı belirtilmelidir.");
+
             var liste = new List<Ders>();
-            using (var baglanti = new SQLiteConnection(_baglantiMetni))
+
+            using (var baglanti =
+                new SQLiteConnection(_baglantiMetni))
             {
                 baglanti.Open();
-                const string sql = "SELECT Id, Ad, SinavTuru, Alan, SoruSayisi FROM Dersler " +
-                                   "WHERE SinavTuru=@s AND Alan=@a ORDER BY Id";
-                using (var komut = new SQLiteCommand(sql, baglanti))
+
+                const string sql =
+                    @"SELECT Id, Ad, SinavTuru, Alan, SoruSayisi
+                      FROM Dersler
+                      WHERE SinavTuru = @sinav
+                      AND Alan = @alan
+                      ORDER BY Id";
+
+                using (var komut =
+                    new SQLiteCommand(sql, baglanti))
                 {
-                    komut.Parameters.AddWithValue("@s", sinavTuru);
-                    komut.Parameters.AddWithValue("@a", alan);
-                    using (var o = komut.ExecuteReader())
+                    komut.Parameters.AddWithValue(
+                        "@sinav", sinavTuru);
+
+                    komut.Parameters.AddWithValue(
+                        "@alan", alan);
+
+                    using (var okuyucu =
+                        komut.ExecuteReader())
                     {
-                        while (o.Read())
+                        while (okuyucu.Read())
                         {
                             liste.Add(new Ders
                             {
-                                Id = o.GetInt32(0),
-                                Ad = o.GetString(1),
-                                SinavTuru = o.GetString(2),
-                                Alan = o.GetString(3),
-                                SoruSayisi = o.GetInt32(4)
+                                Id = Convert.ToInt32(
+                                    okuyucu["Id"]),
+
+                                Ad = Convert.ToString(
+                                    okuyucu["Ad"]),
+
+                                SinavTuru = Convert.ToString(
+                                    okuyucu["SinavTuru"]),
+
+                                Alan = Convert.ToString(
+                                    okuyucu["Alan"]),
+
+                                SoruSayisi = Convert.ToInt32(
+                                    okuyucu["SoruSayisi"])
                             });
                         }
                     }
                 }
             }
+
             return liste;
         }
 
+        // DENEME EKLE
         public void Ekle(Deneme deneme)
         {
-            if (deneme == null) throw new ArgumentNullException("deneme");
+            if (deneme == null)
+                throw new ArgumentNullException(
+                    "deneme");
 
-            using (var baglanti = new SQLiteConnection(_baglantiMetni))
+            if (string.IsNullOrWhiteSpace(deneme.Ad))
+                throw new ArgumentException(
+                    "Deneme adı boş olamaz.");
+
+            if (deneme.Tur != "TYT" &&
+                deneme.Tur != "AYT")
+                throw new ArgumentException(
+                    "Sınav türü TYT veya AYT olmalıdır.");
+
+            if (deneme.Sonuclar == null ||
+                deneme.Sonuclar.Count == 0)
+                throw new ArgumentException(
+                    "Denemeye en az bir ders sonucu eklenmelidir.");
+
+            // Veritabanına yazmadan önce bütün sonuçları doğrula.
+            var kullanilanDersler = new HashSet<int>();
+
+            foreach (var sonuc in deneme.Sonuclar)
+            {
+                if (sonuc == null || sonuc.Ders == null)
+                    throw new ArgumentException(
+                        "Geçersiz ders sonucu bulundu.");
+
+                if (sonuc.Ders.Id <= 0)
+                    throw new ArgumentException(
+                        "Ders kimliği geçersiz.");
+
+                if (!kullanilanDersler.Add(sonuc.Ders.Id))
+                    throw new ArgumentException(
+                        "Aynı ders denemeye birden fazla eklenemez.");
+
+                if (sonuc.Dogru < 0 ||
+                    sonuc.Yanlis < 0)
+                    throw new ArgumentException(
+                        "Doğru ve yanlış sayıları negatif olamaz.");
+
+                if (sonuc.Ders.SoruSayisi <= 0)
+                    throw new ArgumentException(
+                        "Dersin soru sayısı geçersiz.");
+
+                if (sonuc.Dogru + sonuc.Yanlis >
+                    sonuc.Ders.SoruSayisi)
+                    throw new ArgumentException(
+                        sonuc.Ders.Ad +
+                        " dersinde girilen doğru ve yanlış sayısı toplam soru sayısını aşıyor.");
+            }
+
+            // AYT denemesinde bütün dersler aynı alana ait olmalı.
+            if (deneme.Tur == "AYT")
+            {
+                var alanlar = deneme.Sonuclar
+                    .Select(s => s.Ders.Alan)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                if (alanlar.Count != 1 ||
+                    string.IsNullOrWhiteSpace(alanlar[0]))
+                    throw new ArgumentException(
+                        "AYT denemesindeki dersler aynı alana ait olmalıdır.");
+            }
+
+            using (var baglanti =
+                new SQLiteConnection(_baglantiMetni))
             {
                 baglanti.Open();
-                // İşlem (transaction): ya hepsi kaydolur ya hiçbiri
-                using (var islem = baglanti.BeginTransaction())
-                {
-                    const string sql1 = "INSERT INTO Denemeler (Tarih, SinavTuru, DenemeAdi, ToplamNet) " +
-                                        "VALUES (@t,@s,@ad,@n); SELECT last_insert_rowid();";
-                    using (var k1 = new SQLiteCommand(sql1, baglanti, islem))
-                    {
-                        k1.Parameters.AddWithValue("@t", deneme.Tarih.ToString("yyyy-MM-dd"));
-                        k1.Parameters.AddWithValue("@s", deneme.Tur);
-                        k1.Parameters.AddWithValue("@ad", deneme.Ad);
-                        k1.Parameters.AddWithValue("@n", deneme.ToplamNet);
-                        deneme.Id = Convert.ToInt32(k1.ExecuteScalar());
-                    }
 
-                    const string sql2 = "INSERT INTO DenemeSonuclari (DenemeId, DersId, Dogru, Yanlis, Bos, Net) " +
-                                        "VALUES (@d,@ders,@do,@ya,@bo,@ne)";
-                    foreach (var s in deneme.Sonuclar)
+                using (var islem =
+                    baglanti.BeginTransaction())
+                {
+                    try
                     {
-                        using (var k2 = new SQLiteCommand(sql2, baglanti, islem))
+                        const string sqlDeneme =
+                            @"INSERT INTO Denemeler
+                              (Tarih, SinavTuru, DenemeAdi, ToplamNet)
+                              VALUES
+                              (@tarih, @sinav, @ad, @net);
+
+                              SELECT last_insert_rowid();";
+
+                        using (var komut =
+                            new SQLiteCommand(
+                                sqlDeneme,
+                                baglanti,
+                                islem))
                         {
-                            k2.Parameters.AddWithValue("@d", deneme.Id);
-                            k2.Parameters.AddWithValue("@ders", s.Ders.Id);
-                            k2.Parameters.AddWithValue("@do", s.Dogru);
-                            k2.Parameters.AddWithValue("@ya", s.Yanlis);
-                            k2.Parameters.AddWithValue("@bo", s.Bos);
-                            k2.Parameters.AddWithValue("@ne", s.Net);
-                            k2.ExecuteNonQuery();
+                            komut.Parameters.AddWithValue(
+                                "@tarih",
+                                deneme.Tarih.ToString(
+                                    "yyyy-MM-dd",
+                                    CultureInfo.InvariantCulture));
+
+                            komut.Parameters.AddWithValue(
+                                "@sinav", deneme.Tur);
+
+                            komut.Parameters.AddWithValue(
+                                "@ad", deneme.Ad.Trim());
+
+                            komut.Parameters.AddWithValue(
+                                "@net", deneme.ToplamNet);
+
+                            deneme.Id = Convert.ToInt32(
+                                komut.ExecuteScalar());
                         }
+
+                        const string sqlSonuc =
+                            @"INSERT INTO DenemeSonuclari
+                              (DenemeId, DersId, Dogru, Yanlis, Bos, Net)
+                              VALUES
+                              (@denemeId, @dersId, @dogru,
+                               @yanlis, @bos, @net)";
+
+                        foreach (var sonuc in deneme.Sonuclar)
+                        {
+                            using (var komut =
+                                new SQLiteCommand(
+                                    sqlSonuc,
+                                    baglanti,
+                                    islem))
+                            {
+                                komut.Parameters.AddWithValue(
+                                    "@denemeId", deneme.Id);
+
+                                komut.Parameters.AddWithValue(
+                                    "@dersId", sonuc.Ders.Id);
+
+                                komut.Parameters.AddWithValue(
+                                    "@dogru", sonuc.Dogru);
+
+                                komut.Parameters.AddWithValue(
+                                    "@yanlis", sonuc.Yanlis);
+
+                                komut.Parameters.AddWithValue(
+                                    "@bos", sonuc.Bos);
+
+                                komut.Parameters.AddWithValue(
+                                    "@net", sonuc.Net);
+
+                                komut.ExecuteNonQuery();
+                            }
+                        }
+
+                        islem.Commit();
                     }
-                    islem.Commit();
+                    catch
+                    {
+                        islem.Rollback();
+                        throw;
+                    }
                 }
             }
         }
 
+        // BÜTÜN DENEMELERİ LİSTELE
         public List<Deneme> Listele()
         {
             var liste = new List<Deneme>();
-            var harita = new Dictionary<int, Deneme>();
 
-            using (var baglanti = new SQLiteConnection(_baglantiMetni))
+            var harita =
+                new Dictionary<int, Deneme>();
+
+            // Bir AYT denemesinde farklı alanlardan ders
+            // bulunursa bu denemeyi geçersiz işaretle.
+            var karisikAytDenemeler =
+                new HashSet<int>();
+
+            using (var baglanti =
+                new SQLiteConnection(_baglantiMetni))
             {
                 baglanti.Open();
 
-                using (var k = new SQLiteCommand(
-                    "SELECT Id, Tarih, SinavTuru, DenemeAdi FROM Denemeler ORDER BY Id DESC", baglanti))
-                using (var o = k.ExecuteReader())
+                const string sqlDenemeler =
+                    @"SELECT Id, Tarih, SinavTuru, DenemeAdi
+                      FROM Denemeler
+                      ORDER BY Id DESC";
+
+                using (var komut =
+                    new SQLiteCommand(
+                        sqlDenemeler, baglanti))
+                using (var okuyucu =
+                    komut.ExecuteReader())
                 {
-                    while (o.Read())
+                    while (okuyucu.Read())
                     {
-                        // Çok biçimlilik: tür bilgisine göre doğru alt sınıf oluşturulur
-                        Deneme d = o.GetString(2) == "TYT" ? (Deneme)new TytDeneme() : new AytDeneme();
-                        d.Id = o.GetInt32(0);
-                        DateTime t;
-                        if (DateTime.TryParse(o.GetString(1), CultureInfo.InvariantCulture,
-                                              DateTimeStyles.None, out t))
-                            d.Tarih = t;
-                        d.Ad = o.IsDBNull(3) ? "" : o.GetString(3);
-                        liste.Add(d);
-                        harita[d.Id] = d;
+                        string tur =
+                            Convert.ToString(
+                                okuyucu["SinavTuru"]);
+
+                        Deneme deneme;
+
+                        tur = (tur ?? "").Trim().ToUpperInvariant();
+
+                        if (tur == "TYT")
+                            deneme = new TytDeneme();
+                        else if (tur == "AYT")
+                            deneme = new AytDeneme();
+                        else
+                            continue;
+
+                        deneme.Id = Convert.ToInt32(
+                            okuyucu["Id"]);
+
+                        DateTime tarih;
+
+                        if (DateTime.TryParse(
+                            Convert.ToString(
+                                okuyucu["Tarih"]),
+                            CultureInfo.InvariantCulture,
+                            DateTimeStyles.None,
+                            out tarih))
+                        {
+                            deneme.Tarih = tarih;
+                        }
+
+                        deneme.Ad =
+                            okuyucu["DenemeAdi"] == DBNull.Value
+                            ? ""
+                            : Convert.ToString(
+                                okuyucu["DenemeAdi"]);
+
+                        liste.Add(deneme);
+                        harita[deneme.Id] = deneme;
                     }
                 }
 
-                const string sql = "SELECT r.DenemeId, r.Dogru, r.Yanlis, " +
-                                   "d.Id, d.Ad, d.SinavTuru, d.Alan, d.SoruSayisi " +
-                                   "FROM DenemeSonuclari r JOIN Dersler d ON d.Id = r.DersId " +
-                                   "ORDER BY r.Id";
-                using (var k = new SQLiteCommand(sql, baglanti))
-                using (var o = k.ExecuteReader())
+                const string sqlSonuclar =
+                    @"SELECT
+                        r.DenemeId,
+                        r.Dogru,
+                        r.Yanlis,
+                        d.Id,
+                        d.Ad,
+                        d.SinavTuru,
+                        d.Alan,
+                        d.SoruSayisi
+                      FROM DenemeSonuclari r
+                      INNER JOIN Dersler d
+                        ON d.Id = r.DersId
+                      ORDER BY r.Id";
+
+                using (var komut =
+                    new SQLiteCommand(
+                        sqlSonuclar, baglanti))
+                using (var okuyucu =
+                    komut.ExecuteReader())
                 {
-                    while (o.Read())
+                    while (okuyucu.Read())
                     {
-                        Deneme d;
-                        if (!harita.TryGetValue(o.GetInt32(0), out d)) continue;
+                        int denemeId =
+                            Convert.ToInt32(
+                                okuyucu["DenemeId"]);
+
+                        Deneme deneme;
+
+                        if (!harita.TryGetValue(
+                            denemeId, out deneme))
+                            continue;
 
                         var ders = new Ders
                         {
-                            Id = o.GetInt32(3),
-                            Ad = o.GetString(4),
-                            SinavTuru = o.GetString(5),
-                            Alan = o.GetString(6),
-                            SoruSayisi = o.GetInt32(7)
-                        };
-                        var sonuc = new DersSonucu(ders);
-                        sonuc.Dogru = o.GetInt32(1);
-                        sonuc.Yanlis = o.GetInt32(2);
-                        d.Sonuclar.Add(sonuc);
+                            Id = Convert.ToInt32(
+                                okuyucu["Id"]),
 
-                        var ayt = d as AytDeneme;
-                        if (ayt != null && ayt.Alan == null) ayt.Alan = ders.Alan;
+                            Ad = Convert.ToString(
+                                okuyucu["Ad"]),
+
+                            SinavTuru = Convert.ToString(
+                                okuyucu["SinavTuru"]),
+
+                            Alan = Convert.ToString(
+                                okuyucu["Alan"]),
+
+                            SoruSayisi = Convert.ToInt32(
+                                okuyucu["SoruSayisi"])
+                        };
+
+                        var sonuc =
+                            new DersSonucu(ders);
+
+                        sonuc.Dogru =
+                            Convert.ToInt32(
+                                okuyucu["Dogru"]);
+
+                        sonuc.Yanlis =
+                            Convert.ToInt32(
+                                okuyucu["Yanlis"]);
+
+                        deneme.Sonuclar.Add(sonuc);
+
+                        var ayt = deneme as AytDeneme;
+
+                        if (ayt != null &&
+                            !karisikAytDenemeler.Contains(
+                                denemeId))
+                        {
+                            if (string.IsNullOrWhiteSpace(
+                                ayt.Alan))
+                            {
+                                ayt.Alan = ders.Alan;
+                            }
+                            else if (!string.Equals(
+                                ayt.Alan,
+                                ders.Alan,
+                                StringComparison.OrdinalIgnoreCase))
+                            {
+                                ayt.Alan = "";
+                                karisikAytDenemeler.Add(
+                                    denemeId);
+                            }
+                        }
                     }
                 }
             }
+
             return liste;
         }
 
-        public void AdGuncelle(int denemeId, string yeniAd)
+        // DENEME ADINI GÜNCELLE
+        public void AdGuncelle(
+            int denemeId, string yeniAd)
         {
-            using (var baglanti = new SQLiteConnection(_baglantiMetni))
+            if (denemeId <= 0)
+                throw new ArgumentException(
+                    "Deneme kimliği geçersiz.");
+
+            if (string.IsNullOrWhiteSpace(yeniAd))
+                throw new ArgumentException(
+                    "Yeni deneme adı boş olamaz.");
+
+            using (var baglanti =
+                new SQLiteConnection(_baglantiMetni))
             {
                 baglanti.Open();
-                using (var k = new SQLiteCommand("UPDATE Denemeler SET DenemeAdi=@ad WHERE Id=@id", baglanti))
+
+                const string sql =
+                    @"UPDATE Denemeler
+                      SET DenemeAdi = @ad
+                      WHERE Id = @id";
+
+                using (var komut =
+                    new SQLiteCommand(sql, baglanti))
                 {
-                    k.Parameters.AddWithValue("@ad", yeniAd);
-                    k.Parameters.AddWithValue("@id", denemeId);
-                    k.ExecuteNonQuery();
+                    komut.Parameters.AddWithValue(
+                        "@ad", yeniAd.Trim());
+
+                    komut.Parameters.AddWithValue(
+                        "@id", denemeId);
+
+                    int etkilenen =
+                        komut.ExecuteNonQuery();
+
+                    if (etkilenen == 0)
+                        throw new InvalidOperationException(
+                            "Güncellenecek deneme bulunamadı.");
                 }
             }
         }
 
+        // DENEME SİL
         public void Sil(int denemeId)
         {
-            using (var baglanti = new SQLiteConnection(_baglantiMetni))
+            if (denemeId <= 0)
+                throw new ArgumentException(
+                    "Deneme kimliği geçersiz.");
+
+            using (var baglanti =
+                new SQLiteConnection(_baglantiMetni))
             {
                 baglanti.Open();
-                using (var islem = baglanti.BeginTransaction())
+
+                using (var islem =
+                    baglanti.BeginTransaction())
                 {
-                    using (var k1 = new SQLiteCommand("DELETE FROM DenemeSonuclari WHERE DenemeId=@id", baglanti, islem))
+                    try
                     {
-                        k1.Parameters.AddWithValue("@id", denemeId);
-                        k1.ExecuteNonQuery();
+                        const string sqlSonuclar =
+                            @"DELETE FROM DenemeSonuclari
+                              WHERE DenemeId = @id";
+
+                        using (var komut =
+                            new SQLiteCommand(
+                                sqlSonuclar,
+                                baglanti,
+                                islem))
+                        {
+                            komut.Parameters.AddWithValue(
+                                "@id", denemeId);
+
+                            komut.ExecuteNonQuery();
+                        }
+
+                        const string sqlDeneme =
+                            @"DELETE FROM Denemeler
+                              WHERE Id = @id";
+
+                        int etkilenen;
+
+                        using (var komut =
+                            new SQLiteCommand(
+                                sqlDeneme,
+                                baglanti,
+                                islem))
+                        {
+                            komut.Parameters.AddWithValue(
+                                "@id", denemeId);
+
+                            etkilenen =
+                                komut.ExecuteNonQuery();
+                        }
+
+                        if (etkilenen == 0)
+                            throw new InvalidOperationException(
+                                "Silinecek deneme bulunamadı.");
+
+                        islem.Commit();
                     }
-                    using (var k2 = new SQLiteCommand("DELETE FROM Denemeler WHERE Id=@id", baglanti, islem))
+                    catch
                     {
-                        k2.Parameters.AddWithValue("@id", denemeId);
-                        k2.ExecuteNonQuery();
+                        islem.Rollback();
+                        throw;
                     }
-                    islem.Commit();
                 }
             }
         }

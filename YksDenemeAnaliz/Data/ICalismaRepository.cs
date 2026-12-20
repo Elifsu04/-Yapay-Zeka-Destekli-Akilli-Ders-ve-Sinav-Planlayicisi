@@ -10,11 +10,14 @@ namespace YksDenemeAnaliz.Data
 
         void CalismaEkle(CalismaKaydi kayit);
         List<CalismaKaydi> CalismalariListele();
+        List<CalismaKaydi> CalismalariListele(
+            DateTime baslangic, DateTime bitis);
         void CalismaSil(int id);
         int HaftalikToplamDakika(DateTime pazartesi);
-
         void GorevEkle(Gorev gorev);
         List<Gorev> GorevleriListele();
+        List<Gorev> GorevleriListele(
+            DateTime baslangic, DateTime bitis);
         void GorevDurumuGuncelle(int id, bool tamamlandi);
         void GorevSil(int id);
         void CalismaSureGuncelle(int id, int sureDakika);

@@ -1,4 +1,5 @@
-﻿using System;
+﻿using DevExpress.XtraEditors;
+using System;
 using System.Data.SQLite;
 using System.IO;
 using YksDenemeAnaliz.Data;
@@ -8,18 +9,22 @@ namespace YksDenemeAnaliz
 {
     public static class Veritabani
     {
-        // Veritabanı dosyası exe'nin yanında "yks.db" adıyla oluşur
         private static readonly string DosyaYolu =
             Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "yks.db");
+        public static void VeritabaniBilgisiGoster()
+        {
+            XtraMessageBox.Show(
+                "Kullanılan veritabanı:\n" + DosyaYolu,
+                "Veritabanı konumu");
+        }
+        public static string BaglantiMetni =
+            "Data Source=" + DosyaYolu + ";Version=3;";
 
-        public static string BaglantiMetni = "Data Source=" + DosyaYolu + ";Version=3;";
-
-        // YKS kuralı: 4 yanlış 1 doğruyu götürür
         public static double NetHesapla(int dogru, int yanlis)
         {
             return dogru - yanlis / 4.0;
         }
-        // Geçiş köprüsü: eski çağrılar bozulmasın, asıl iş repository'de
+
         public static Ayar AyarOku()
         {
             return new SqliteAyarRepository(BaglantiMetni).Oku();
@@ -35,6 +40,13 @@ namespace YksDenemeAnaliz
             using (var baglanti = new SQLiteConnection(BaglantiMetni))
             {
                 baglanti.Open();
+
+                using (var komut = new SQLiteCommand(
+                    "PRAGMA foreign_keys = ON;", baglanti))
+                {
+                    komut.ExecuteNonQuery();
+                }
+
                 TablolariOlustur(baglanti);
                 DersleriYukle(baglanti);
             }
@@ -50,6 +62,7 @@ CREATE TABLE IF NOT EXISTS Dersler (
     Alan TEXT NOT NULL,
     SoruSayisi INTEGER NOT NULL
 );
+
 CREATE TABLE IF NOT EXISTS Denemeler (
     Id INTEGER PRIMARY KEY AUTOINCREMENT,
     Tarih TEXT NOT NULL,
@@ -57,6 +70,7 @@ CREATE TABLE IF NOT EXISTS Denemeler (
     DenemeAdi TEXT,
     ToplamNet REAL
 );
+
 CREATE TABLE IF NOT EXISTS DenemeSonuclari (
     Id INTEGER PRIMARY KEY AUTOINCREMENT,
     DenemeId INTEGER NOT NULL,
@@ -68,6 +82,7 @@ CREATE TABLE IF NOT EXISTS DenemeSonuclari (
     FOREIGN KEY (DenemeId) REFERENCES Denemeler(Id),
     FOREIGN KEY (DersId) REFERENCES Dersler(Id)
 );
+
 CREATE TABLE IF NOT EXISTS CalismaKayitlari (
     Id INTEGER PRIMARY KEY AUTOINCREMENT,
     DersId INTEGER NOT NULL,
@@ -75,6 +90,7 @@ CREATE TABLE IF NOT EXISTS CalismaKayitlari (
     SureDakika INTEGER NOT NULL,
     FOREIGN KEY (DersId) REFERENCES Dersler(Id)
 );
+
 CREATE TABLE IF NOT EXISTS Gorevler (
     Id INTEGER PRIMARY KEY AUTOINCREMENT,
     DersId INTEGER NOT NULL,
@@ -83,13 +99,16 @@ CREATE TABLE IF NOT EXISTS Gorevler (
     Tamamlandi INTEGER DEFAULT 0,
     FOREIGN KEY (DersId) REFERENCES Dersler(Id)
 );
+
 CREATE TABLE IF NOT EXISTS Ayarlar (
     Id INTEGER PRIMARY KEY,
     Alan TEXT,
     HedefTYTNet REAL,
     HedefAYTNet REAL,
-    SinavTarihi TEXT
+    SinavTarihi TEXT,
+    GunlukHedefDakika INTEGER NOT NULL DEFAULT 420
 );
+
 CREATE TABLE IF NOT EXISTS PlanBloklari (
     Id INTEGER PRIMARY KEY AUTOINCREMENT,
     DersId INTEGER NOT NULL,
@@ -98,20 +117,50 @@ CREATE TABLE IF NOT EXISTS PlanBloklari (
     SureDakika INTEGER NOT NULL,
     FOREIGN KEY (DersId) REFERENCES Dersler(Id)
 );";
+
             using (var komut = new SQLiteCommand(sql, baglanti))
             {
                 komut.ExecuteNonQuery();
+            }
+            
+            GunlukHedefSutununuKontrolEt(baglanti);
+        }
+        private static void GunlukHedefSutununuKontrolEt(
+    SQLiteConnection baglanti)
+        {
+            bool sutunVar = false;
+
+            using (var komut = new SQLiteCommand(
+                "PRAGMA table_info(Ayarlar);", baglanti))
+            using (var okuyucu = komut.ExecuteReader())
+            {
+                while (okuyucu.Read())
+                {
+                    string sutunAdi = okuyucu["name"].ToString();
+
+                    if (sutunAdi == "GunlukHedefDakika")
+                    {
+                        sutunVar = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!sutunVar)
+            {
+                using (var komut = new SQLiteCommand(
+                    @"ALTER TABLE Ayarlar
+              ADD COLUMN GunlukHedefDakika
+              INTEGER NOT NULL DEFAULT 420;",
+                    baglanti))
+                {
+                    komut.ExecuteNonQuery();
+                }
             }
         }
 
         private static void DersleriYukle(SQLiteConnection baglanti)
         {
-            // Dersler daha önce yüklendiyse tekrar yükleme
-            using (var kontrol = new SQLiteCommand("SELECT COUNT(*) FROM Dersler", baglanti))
-            {
-                if (Convert.ToInt32(kontrol.ExecuteScalar()) > 0) return;
-            }
-
             // TYT
             DersEkle(baglanti, "Türkçe", "TYT", "Ortak", 40);
             DersEkle(baglanti, "Tarih", "TYT", "Ortak", 5);
@@ -146,15 +195,30 @@ CREATE TABLE IF NOT EXISTS PlanBloklari (
             DersEkle(baglanti, "Din Kültürü", "AYT", "Sözel", 6);
         }
 
-        private static void DersEkle(SQLiteConnection baglanti, string ad, string sinav, string alan, int soru)
+        private static void DersEkle(
+            SQLiteConnection baglanti,
+            string ad,
+            string sinav,
+            string alan,
+            int soru)
         {
-            string sql = "INSERT INTO Dersler (Ad, SinavTuru, Alan, SoruSayisi) VALUES (@ad, @sinav, @alan, @soru)";
+            string sql = @"
+INSERT INTO Dersler (Ad, SinavTuru, Alan, SoruSayisi)
+SELECT @ad, @sinav, @alan, @soru
+WHERE NOT EXISTS (
+    SELECT 1 FROM Dersler
+    WHERE Ad = @ad
+      AND SinavTuru = @sinav
+      AND Alan = @alan
+);";
+
             using (var komut = new SQLiteCommand(sql, baglanti))
             {
                 komut.Parameters.AddWithValue("@ad", ad);
                 komut.Parameters.AddWithValue("@sinav", sinav);
                 komut.Parameters.AddWithValue("@alan", alan);
                 komut.Parameters.AddWithValue("@soru", soru);
+
                 komut.ExecuteNonQuery();
             }
         }

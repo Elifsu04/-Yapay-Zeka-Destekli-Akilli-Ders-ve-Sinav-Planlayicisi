@@ -54,7 +54,11 @@ namespace YksDenemeAnaliz
             List<Deneme> denemeler;
             try
             {
-                denemeler = repo.Listele().Where(d => d.Tur == sinav).Reverse().ToList();
+                denemeler = (repo.Listele() ?? new List<Deneme>())
+                     .Where(d => d != null && d.Tur == sinav)
+                     .OrderBy(d => d.Tarih)
+                     .ThenBy(d => d.Id)
+                     .ToList();
             }
             catch (SQLiteException ex)
             {
@@ -122,10 +126,20 @@ namespace YksDenemeAnaliz
 
             // Aynı adlı dersleri (örn. farklı alanlardaki Matematik) birleştirip ortalama al
             var ortalamalar = denemeler
+                .Where(d => d.Sonuclar != null)
                 .SelectMany(d => d.Sonuclar)
-                .GroupBy(s => s.Ders.Ad)
-                .OrderBy(g => g.Min(s => s.Ders.Id))
-                .Select(g => new { Ders = g.Key, Ortalama = g.Average(s => s.Net) });
+                .Where(s => s != null && s.Ders != null)
+                .GroupBy(s => new
+                {
+                    s.Ders.Id,
+                    s.Ders.Ad
+                })
+                .OrderBy(g => g.Key.Id)
+                .Select(g => new
+                {
+                     Ders = g.Key.Ad,
+                     Ortalama = g.Average(s => s.Net)
+                });
 
             var cubuk = new Series("Ortalama Net", ViewType.Bar);
             cubuk.ArgumentScaleType = ScaleType.Qualitative;
